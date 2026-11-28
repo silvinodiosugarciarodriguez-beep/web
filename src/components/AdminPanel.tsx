@@ -177,6 +177,24 @@ export const AdminPanel: React.FC = () => {
     autoOpenTime: storeSettings.autoOpenTime || '19:30',
     autoCloseTime: storeSettings.autoCloseTime || '00:30',
     autoOpenDays: Array.isArray(storeSettings.autoOpenDays) ? storeSettings.autoOpenDays : [0, 2, 3, 4, 5, 6],
+    storyBadge: storeSettings.storyBadge ?? '',
+    storyTitle: storeSettings.storyTitle ?? '',
+    storyParagraph1: storeSettings.storyParagraph1 ?? '',
+    storyParagraph2: storeSettings.storyParagraph2 ?? '',
+    storyHighlight1Title: storeSettings.storyHighlight1Title ?? '',
+    storyHighlight1Desc: storeSettings.storyHighlight1Desc ?? '',
+    storyHighlight2Title: storeSettings.storyHighlight2Title ?? '',
+    storyHighlight2Desc: storeSettings.storyHighlight2Desc ?? '',
+    storyLabBadge: storeSettings.storyLabBadge ?? '',
+    storyLabTitle: storeSettings.storyLabTitle ?? '',
+    storyLabText: storeSettings.storyLabText ?? '',
+    storyLabQuote: storeSettings.storyLabQuote ?? '',
+    storyStarTag: storeSettings.storyStarTag ?? '',
+    storyStarTitle: storeSettings.storyStarTitle ?? '',
+    storyStarDesc: storeSettings.storyStarDesc ?? '',
+    storySeal1: storeSettings.storySeal1 ?? '',
+    storySeal2: storeSettings.storySeal2 ?? '',
+    storySeal3: storeSettings.storySeal3 ?? '',
   });
 
   useEffect(() => {
@@ -197,6 +215,24 @@ export const AdminPanel: React.FC = () => {
       autoOpenTime: storeSettings.autoOpenTime || '19:30',
       autoCloseTime: storeSettings.autoCloseTime || '00:30',
       autoOpenDays: Array.isArray(storeSettings.autoOpenDays) ? storeSettings.autoOpenDays : [0, 2, 3, 4, 5, 6],
+      storyBadge: storeSettings.storyBadge ?? '',
+      storyTitle: storeSettings.storyTitle ?? '',
+      storyParagraph1: storeSettings.storyParagraph1 ?? '',
+      storyParagraph2: storeSettings.storyParagraph2 ?? '',
+      storyHighlight1Title: storeSettings.storyHighlight1Title ?? '',
+      storyHighlight1Desc: storeSettings.storyHighlight1Desc ?? '',
+      storyHighlight2Title: storeSettings.storyHighlight2Title ?? '',
+      storyHighlight2Desc: storeSettings.storyHighlight2Desc ?? '',
+      storyLabBadge: storeSettings.storyLabBadge ?? '',
+      storyLabTitle: storeSettings.storyLabTitle ?? '',
+      storyLabText: storeSettings.storyLabText ?? '',
+      storyLabQuote: storeSettings.storyLabQuote ?? '',
+      storyStarTag: storeSettings.storyStarTag ?? '',
+      storyStarTitle: storeSettings.storyStarTitle ?? '',
+      storyStarDesc: storeSettings.storyStarDesc ?? '',
+      storySeal1: storeSettings.storySeal1 ?? '',
+      storySeal2: storeSettings.storySeal2 ?? '',
+      storySeal3: storeSettings.storySeal3 ?? '',
     });
   }, [storeSettings]);
 
@@ -1215,9 +1251,226 @@ export const AdminPanel: React.FC = () => {
                     </div>
                   </div>
 
+                  {/* Sección Nosotros / Nuestra Historia */}
+                  <div className="bg-stone-950/60 border border-stone-800 rounded-xl p-5 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="text-sm font-bold text-amber-400 uppercase tracking-wider flex items-center gap-2">
+                        <Sparkles className="w-4 h-4" />
+                        <span>Sección "Nosotros" / Nuestra Historia</span>
+                      </h3>
+                      <span className="text-[11px] text-stone-400">
+                        Si dejás algún recuadro o sello vacío, no se muestra en la web.
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-semibold text-stone-300 mb-1">
+                          Etiqueta superior
+                        </label>
+                        <input
+                          type="text"
+                          value={textsForm.storyBadge}
+                          onChange={(e) => setTextsForm({ ...textsForm, storyBadge: e.target.value })}
+                          className="w-full px-3 py-2 bg-stone-900 border border-stone-800 rounded-xl text-xs text-white focus:outline-none focus:border-amber-500"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-stone-300 mb-1">
+                          Título Principal de Nosotros
+                        </label>
+                        <input
+                          type="text"
+                          value={textsForm.storyTitle}
+                          onChange={(e) => setTextsForm({ ...textsForm, storyTitle: e.target.value })}
+                          className="w-full px-3 py-2 bg-stone-900 border border-stone-800 rounded-xl text-xs text-white focus:outline-none focus:border-amber-500"
+                        />
+                      </div>
+
+                      <div className="sm:col-span-2">
+                        <label className="block text-xs font-semibold text-stone-300 mb-1">
+                          Párrafo 1 de Historia
+                        </label>
+                        <textarea
+                          rows={2}
+                          value={textsForm.storyParagraph1}
+                          onChange={(e) => setTextsForm({ ...textsForm, storyParagraph1: e.target.value })}
+                          className="w-full px-3 py-2 bg-stone-900 border border-stone-800 rounded-xl text-xs text-white focus:outline-none focus:border-amber-500"
+                        />
+                      </div>
+
+                      <div className="sm:col-span-2">
+                        <label className="block text-xs font-semibold text-stone-300 mb-1">
+                          Párrafo 2 de Historia (opcional)
+                        </label>
+                        <textarea
+                          rows={2}
+                          value={textsForm.storyParagraph2}
+                          onChange={(e) => setTextsForm({ ...textsForm, storyParagraph2: e.target.value })}
+                          className="w-full px-3 py-2 bg-stone-900 border border-stone-800 rounded-xl text-xs text-white focus:outline-none focus:border-amber-500"
+                        />
+                      </div>
+
+                      <div className="p-3 rounded-xl bg-stone-900/70 border border-stone-800 space-y-2">
+                        <label className="block text-xs font-bold text-amber-300">
+                          Tarjeta Destacada 1 (dejar vacía para ocultar)
+                        </label>
+                        <input
+                          type="text"
+                          value={textsForm.storyHighlight1Title}
+                          onChange={(e) => setTextsForm({ ...textsForm, storyHighlight1Title: e.target.value })}
+                          placeholder="Título (ej: Masa Artesanal)"
+                          className="w-full px-3 py-1.5 bg-stone-950 border border-stone-800 rounded-lg text-xs text-white focus:outline-none focus:border-amber-500"
+                        />
+                        <input
+                          type="text"
+                          value={textsForm.storyHighlight1Desc}
+                          onChange={(e) => setTextsForm({ ...textsForm, storyHighlight1Desc: e.target.value })}
+                          placeholder="Descripción breve"
+                          className="w-full px-3 py-1.5 bg-stone-950 border border-stone-800 rounded-lg text-xs text-white focus:outline-none focus:border-amber-500"
+                        />
+                      </div>
+
+                      <div className="p-3 rounded-xl bg-stone-900/70 border border-stone-800 space-y-2">
+                        <label className="block text-xs font-bold text-amber-300">
+                          Tarjeta Destacada 2 (dejar vacía para ocultar)
+                        </label>
+                        <input
+                          type="text"
+                          value={textsForm.storyHighlight2Title}
+                          onChange={(e) => setTextsForm({ ...textsForm, storyHighlight2Title: e.target.value })}
+                          placeholder="Título (ej: Alegría a tu Mesa)"
+                          className="w-full px-3 py-1.5 bg-stone-950 border border-stone-800 rounded-lg text-xs text-white focus:outline-none focus:border-amber-500"
+                        />
+                        <input
+                          type="text"
+                          value={textsForm.storyHighlight2Desc}
+                          onChange={(e) => setTextsForm({ ...textsForm, storyHighlight2Desc: e.target.value })}
+                          placeholder="Descripción breve"
+                          className="w-full px-3 py-1.5 bg-stone-950 border border-stone-800 rounded-lg text-xs text-white focus:outline-none focus:border-amber-500"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-stone-300 mb-1">
+                          Etiqueta Filosofía / Cocina
+                        </label>
+                        <input
+                          type="text"
+                          value={textsForm.storyLabBadge}
+                          onChange={(e) => setTextsForm({ ...textsForm, storyLabBadge: e.target.value })}
+                          className="w-full px-3 py-2 bg-stone-900 border border-stone-800 rounded-xl text-xs text-white focus:outline-none focus:border-amber-500"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-stone-300 mb-1">
+                          Título Filosofía / Cocina
+                        </label>
+                        <input
+                          type="text"
+                          value={textsForm.storyLabTitle}
+                          onChange={(e) => setTextsForm({ ...textsForm, storyLabTitle: e.target.value })}
+                          className="w-full px-3 py-2 bg-stone-900 border border-stone-800 rounded-xl text-xs text-white focus:outline-none focus:border-amber-500"
+                        />
+                      </div>
+
+                      <div className="sm:col-span-2">
+                        <label className="block text-xs font-semibold text-stone-300 mb-1">
+                          Texto de Filosofía de Cocina
+                        </label>
+                        <textarea
+                          rows={2}
+                          value={textsForm.storyLabText}
+                          onChange={(e) => setTextsForm({ ...textsForm, storyLabText: e.target.value })}
+                          className="w-full px-3 py-2 bg-stone-900 border border-stone-800 rounded-xl text-xs text-white focus:outline-none focus:border-amber-500"
+                        />
+                      </div>
+
+                      <div className="sm:col-span-2">
+                        <label className="block text-xs font-semibold text-stone-300 mb-1">
+                          Frase de cierre destacada
+                        </label>
+                        <input
+                          type="text"
+                          value={textsForm.storyLabQuote}
+                          onChange={(e) => setTextsForm({ ...textsForm, storyLabQuote: e.target.value })}
+                          className="w-full px-3 py-2 bg-stone-900 border border-stone-800 rounded-xl text-xs text-white focus:outline-none focus:border-amber-500"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-stone-300 mb-1">
+                          Etiqueta Producto Estrella
+                        </label>
+                        <input
+                          type="text"
+                          value={textsForm.storyStarTag}
+                          onChange={(e) => setTextsForm({ ...textsForm, storyStarTag: e.target.value })}
+                          className="w-full px-3 py-2 bg-stone-900 border border-stone-800 rounded-xl text-xs text-white focus:outline-none focus:border-amber-500"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-stone-300 mb-1">
+                          Título Producto Estrella (dejar vacío para ocultar)
+                        </label>
+                        <input
+                          type="text"
+                          value={textsForm.storyStarTitle}
+                          onChange={(e) => setTextsForm({ ...textsForm, storyStarTitle: e.target.value })}
+                          className="w-full px-3 py-2 bg-stone-900 border border-stone-800 rounded-xl text-xs text-white focus:outline-none focus:border-amber-500"
+                        />
+                      </div>
+
+                      <div className="sm:col-span-2">
+                        <label className="block text-xs font-semibold text-stone-300 mb-1">
+                          Descripción Producto Estrella
+                        </label>
+                        <textarea
+                          rows={2}
+                          value={textsForm.storyStarDesc}
+                          onChange={(e) => setTextsForm({ ...textsForm, storyStarDesc: e.target.value })}
+                          className="w-full px-3 py-2 bg-stone-900 border border-stone-800 rounded-xl text-xs text-white focus:outline-none focus:border-amber-500"
+                        />
+                      </div>
+
+                      <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <div>
+                          <label className="block text-[11px] font-semibold text-stone-400 mb-1">Sello 1</label>
+                          <input
+                            type="text"
+                            value={textsForm.storySeal1}
+                            onChange={(e) => setTextsForm({ ...textsForm, storySeal1: e.target.value })}
+                            className="w-full px-3 py-1.5 bg-stone-900 border border-stone-800 rounded-lg text-xs text-white focus:outline-none focus:border-amber-500"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-stone-400 mb-1">Sello 2</label>
+                          <input
+                            type="text"
+                            value={textsForm.storySeal2}
+                            onChange={(e) => setTextsForm({ ...textsForm, storySeal2: e.target.value })}
+                            className="w-full px-3 py-1.5 bg-stone-900 border border-stone-800 rounded-lg text-xs text-white focus:outline-none focus:border-amber-500"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-stone-400 mb-1">Sello 3</label>
+                          <input
+                            type="text"
+                            value={textsForm.storySeal3}
+                            onChange={(e) => setTextsForm({ ...textsForm, storySeal3: e.target.value })}
+                            className="w-full px-3 py-1.5 bg-stone-900 border border-stone-800 rounded-lg text-xs text-white focus:outline-none focus:border-amber-500"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
                   <button
                     type="submit"
-                    className="px-6 py-3 bg-amber-500 hover:bg-amber-400 text-stone-950 font-bold rounded-xl text-xs transition-all shadow-md"
+                    className="px-6 py-3 bg-amber-500 hover:bg-amber-400 text-stone-950 font-bold rounded-xl text-xs transition-all shadow-md cursor-pointer"
                   >
                     Guardar Textos y Ajustes del Negocio
                   </button>
