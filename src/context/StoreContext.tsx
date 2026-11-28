@@ -338,6 +338,24 @@ function normalizeSettings(raw: any, fallback: StoreSettings): StoreSettings {
     autoOpenTime: resolvedOpenTime,
     autoCloseTime: resolvedCloseTime,
     autoOpenDays: resolvedDays,
+    storyBadge: typeof safeObj.storyBadge === 'string' ? safeObj.storyBadge : fallback.storyBadge,
+    storyTitle: typeof safeObj.storyTitle === 'string' && safeObj.storyTitle.trim() ? safeObj.storyTitle : fallback.storyTitle,
+    storyParagraph1: typeof safeObj.storyParagraph1 === 'string' ? safeObj.storyParagraph1 : fallback.storyParagraph1,
+    storyParagraph2: typeof safeObj.storyParagraph2 === 'string' ? safeObj.storyParagraph2 : fallback.storyParagraph2,
+    storyHighlight1Title: typeof safeObj.storyHighlight1Title === 'string' ? safeObj.storyHighlight1Title : fallback.storyHighlight1Title,
+    storyHighlight1Desc: typeof safeObj.storyHighlight1Desc === 'string' ? safeObj.storyHighlight1Desc : fallback.storyHighlight1Desc,
+    storyHighlight2Title: typeof safeObj.storyHighlight2Title === 'string' ? safeObj.storyHighlight2Title : fallback.storyHighlight2Title,
+    storyHighlight2Desc: typeof safeObj.storyHighlight2Desc === 'string' ? safeObj.storyHighlight2Desc : fallback.storyHighlight2Desc,
+    storyLabBadge: typeof safeObj.storyLabBadge === 'string' ? safeObj.storyLabBadge : fallback.storyLabBadge,
+    storyLabTitle: typeof safeObj.storyLabTitle === 'string' ? safeObj.storyLabTitle : fallback.storyLabTitle,
+    storyLabText: typeof safeObj.storyLabText === 'string' ? safeObj.storyLabText : fallback.storyLabText,
+    storyLabQuote: typeof safeObj.storyLabQuote === 'string' ? safeObj.storyLabQuote : fallback.storyLabQuote,
+    storyStarTag: typeof safeObj.storyStarTag === 'string' ? safeObj.storyStarTag : fallback.storyStarTag,
+    storyStarTitle: typeof safeObj.storyStarTitle === 'string' ? safeObj.storyStarTitle : fallback.storyStarTitle,
+    storyStarDesc: typeof safeObj.storyStarDesc === 'string' ? safeObj.storyStarDesc : fallback.storyStarDesc,
+    storySeal1: typeof safeObj.storySeal1 === 'string' ? safeObj.storySeal1 : fallback.storySeal1,
+    storySeal2: typeof safeObj.storySeal2 === 'string' ? safeObj.storySeal2 : fallback.storySeal2,
+    storySeal3: typeof safeObj.storySeal3 === 'string' ? safeObj.storySeal3 : fallback.storySeal3,
   };
 }
 
@@ -410,6 +428,24 @@ export interface StoreSettings {
   autoOpenTime: string;
   autoCloseTime: string;
   autoOpenDays: number[];
+  storyBadge: string;
+  storyTitle: string;
+  storyParagraph1: string;
+  storyParagraph2: string;
+  storyHighlight1Title: string;
+  storyHighlight1Desc: string;
+  storyHighlight2Title: string;
+  storyHighlight2Desc: string;
+  storyLabBadge: string;
+  storyLabTitle: string;
+  storyLabText: string;
+  storyLabQuote: string;
+  storyStarTag: string;
+  storyStarTitle: string;
+  storyStarDesc: string;
+  storySeal1: string;
+  storySeal2: string;
+  storySeal3: string;
 }
 
 export function evaluateStoreOpen(
@@ -603,6 +639,24 @@ const DEFAULT_SETTINGS: StoreSettings = {
   autoOpenTime: '19:30',
   autoCloseTime: '00:30',
   autoOpenDays: [0, 2, 3, 4, 5, 6], // Martes a Domingo
+  storyBadge: 'Nuestra Historia · 8 Porciones',
+  storyTitle: 'De un momento difícil a nuestra mayor pasión',
+  storyParagraph1: 'Nacimos en medio de la pandemia, en ese 2020 que nos cambió la vida a todos. Mientras el mundo se detenía, nosotros encontrábamos una forma de seguir moviéndonos: amasando.',
+  storyParagraph2: 'No empezamos con un horno a leña centenario, empezamos con una receta propia y unas ganas inmensas de traer alegría a las mesas (aunque fueran a distancia). Hoy, esa receta es nuestro corazón y el secreto que nos mantiene vivos.',
+  storyHighlight1Title: 'Masa Artesanal',
+  storyHighlight1Desc: 'Preparación cuidada cada día para una textura crocante, aireada y liviana.',
+  storyHighlight2Title: 'Alegría a tu Mesa',
+  storyHighlight2Desc: 'La misma pasión del 2020 en cada caja caliente que enviamos.',
+  storyLabBadge: 'Filosofía de Cocina',
+  storyLabTitle: 'No somos una pizzería tradicional. Somos un Laboratorio.',
+  storyLabText: 'Aquí no seguimos reglas, seguimos el instinto. Nuestra cocina es un laboratorio de experimentación donde la pasión por los nuevos sabores manda.',
+  storyLabQuote: '¿El resultado? Creaciones que no encuentras en otro lado.',
+  storyStarTag: '🧪 La estrella del laboratorio',
+  storyStarTitle: 'La legendaria Chivimuzza',
+  storyStarDesc: 'Un equilibrio perfecto que nació de un experimento y se convirtió en nuestro clásico indispensable. Si no la probaste, ¿estás seguro de que conocés nuestra pizza?',
+  storySeal1: 'Ingredientes Frescos',
+  storySeal2: '8 Porciones Clásicas',
+  storySeal3: 'Receta Exclusiva 2020',
 };
 
 const DEMO_USER: User = {
