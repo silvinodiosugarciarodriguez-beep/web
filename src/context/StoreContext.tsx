@@ -1,4 +1,4 @@
-import { doc, setDoc, deleteDoc, getDocs, onSnapshot, collection, getDocFromServer } from 'firebase/firestore';
+import { doc, setDoc, deleteDoc, getDocs, onSnapshot, collection, getDocFromServer, query, where } from 'firebase/firestore';
 import { db } from '../firebase';
 import React, { createContext, useContext, useState, useEffect, useRef, ReactNode } from 'react';
 import { Product, CartItem, User, Order, ContactMessage, DeliveryMethod, PaymentMethod, OrderStatus, BurgerTier } from '../types';
@@ -756,6 +756,8 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
   const [isSyncingCloud, setIsSyncingCloud] = useState(false);
   const hasReceivedRemoteProductsRef = useRef(false);
   const hasReceivedRemoteUsersRef = useRef(false);
+  const quotaExceededRef = useRef(false);
+  const hasLoggedQuotaWarnRef = useRef(false);
   const localInitialBackupRef = useRef<Product[]>(products);
   const productsRef = useRef<Product[]>(products);
   productsRef.current = products;
@@ -897,12 +899,29 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     }, 3200);
   };
 
+  const isQuotaExceededError = (error: unknown): boolean => {
+    const msg = error instanceof Error ? error.message : String(error || '');
+    return /quota|resource-exhausted/i.test(msg);
+  };
+
   const handleFirestoreError = (
     error: unknown,
     operationType: OperationType,
     path: string | null,
     notifyUser: boolean = false
   ) => {
+    if (isQuotaExceededError(error)) {
+      quotaExceededRef.current = true;
+      if (!hasLoggedQuotaWarnRef.current) {
+        hasLoggedQuotaWarnRef.current = true;
+        console.warn('Firestore daily quota reached; running with local cache until quota resets.');
+      }
+      if (notifyUser) {
+        showToast('⚠️ Límite diario de consultas de la nube alcanzado. Los datos locales siguen activos.');
+      }
+      return;
+    }
+
     const errInfo: FirestoreErrorInfo = {
       error: error instanceof Error ? error.message : String(error),
       authInfo: {
@@ -922,15 +941,23 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     }
   };
 
-  // Synchronize in real time with Cloud Firestore
+  // Synchronize public catalog & store settings with Cloud Firestore
   useEffect(() => {
-    // 1. Validate connection with getDocFromServer
+    if (quotaExceededRef.current) return;
+
+    // 1. Validate connection once per browser session to save daily read quota
     const testConnection = async () => {
       try {
+        if (sessionStorage.getItem('pizzeria_oz_conn_checked') === '1') return;
+        sessionStorage.setItem('pizzeria_oz_conn_checked', '1');
         await getDocFromServer(doc(db, 'test', 'connection'));
       } catch (error) {
+        if (isQuotaExceededError(error)) {
+          quotaExceededRef.current = true;
+          return;
+        }
         if (error instanceof Error && error.message.includes('the client is offline')) {
-          console.error('Please check your Firebase configuration.');
+          console.warn('Firestore client is offline; using local cache.');
         }
       }
     };
@@ -955,6 +982,7 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
         }
       }, (err) => {
         handleFirestoreError(err, OperationType.LIST, 'products', false);
+        if (isQuotaExceededError(err)) unsubProducts();
       });
     } catch (err) {
       handleFirestoreError(err, OperationType.LIST, 'products', false);
@@ -970,81 +998,143 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
         }
       }, (err) => {
         handleFirestoreError(err, OperationType.GET, 'settings/global', false);
+        if (isQuotaExceededError(err)) unsubSettings();
       });
     } catch (err) {
       handleFirestoreError(err, OperationType.GET, 'settings/global', false);
     }
 
-    // 4. Real-time orders sync from Firestore
-    let unsubOrders = () => {};
-    try {
-      unsubOrders = onSnapshot(collection(db, 'orders'), (snapshot) => {
-        if (!snapshot.empty) {
-          const remoteOrders: Order[] = [];
-          snapshot.forEach((docSnap) => {
-            const normalized = normalizeOrder({ ...docSnap.data(), id: docSnap.data()?.id || docSnap.id });
-            if (normalized) {
-              remoteOrders.push(normalized);
-            }
-          });
-          if (remoteOrders.length > 0) {
-            remoteOrders.sort((a, b) => (new Date(b.createdAt).getTime() || 0) - (new Date(a.createdAt).getTime() || 0));
-            setOrders(remoteOrders);
-          }
-        }
-      }, (err) => {
-        handleFirestoreError(err, OperationType.LIST, 'orders', false);
-      });
-    } catch (err) {
-      handleFirestoreError(err, OperationType.LIST, 'orders', false);
-    }
-
-    // 5. Real-time registered users & loyalty sync from Firestore
-    let unsubUsers = () => {};
-    try {
-      unsubUsers = onSnapshot(collection(db, 'users'), (snapshot) => {
-        if (!snapshot.empty || hasReceivedRemoteUsersRef.current) {
-          hasReceivedRemoteUsersRef.current = true;
-          const remoteUsers: User[] = [];
-          snapshot.forEach((docSnap) => {
-            const data = docSnap.data();
-            if (data && (data.id || docSnap.id)) {
-              remoteUsers.push(normalizeUser({ ...data, id: data.id || docSnap.id }));
-            }
-          });
-          const hasDemoInRemote = remoteUsers.some((u) => u.id === DEMO_USER.id);
-          const authoritativeUsers = hasDemoInRemote ? remoteUsers : [DEMO_USER, ...remoteUsers];
-
-          setAllRegisteredUsers(authoritativeUsers);
-          try {
-            localStorage.setItem('pizzeria_oz_registered_users', JSON.stringify(authoritativeUsers));
-          } catch {}
-
-          setUser((currentUser) => {
-            if (!currentUser) return null;
-            const cleanCurrent = String(currentUser.cedula || '').replace(/[^0-9]/g, '');
-            const match = remoteUsers.find(
-              (ru) =>
-                ru.id === currentUser.id ||
-                (cleanCurrent && String(ru.cedula || '').replace(/[^0-9]/g, '') === cleanCurrent)
-            );
-            return match ? normalizeUser({ ...currentUser, ...match }) : currentUser;
-          });
-        }
-      }, (err) => {
-        handleFirestoreError(err, OperationType.LIST, 'users', false);
-      });
-    } catch (err) {
-      handleFirestoreError(err, OperationType.LIST, 'users', false);
-    }
-
     return () => {
       unsubProducts();
       unsubSettings();
+    };
+  }, []);
+
+  // Scoped orders & users listeners: only read full collections in AdminPanel; regular users only read their own docs
+  useEffect(() => {
+    if (quotaExceededRef.current) return;
+
+    let unsubOrders = () => {};
+    let unsubUsers = () => {};
+
+    if (isAdminAuthenticated) {
+      try {
+        unsubOrders = onSnapshot(collection(db, 'orders'), (snapshot) => {
+          if (!snapshot.empty) {
+            const remoteOrders: Order[] = [];
+            snapshot.forEach((docSnap) => {
+              const normalized = normalizeOrder({ ...docSnap.data(), id: docSnap.data()?.id || docSnap.id });
+              if (normalized) {
+                remoteOrders.push(normalized);
+              }
+            });
+            if (remoteOrders.length > 0) {
+              remoteOrders.sort((a, b) => (new Date(b.createdAt).getTime() || 0) - (new Date(a.createdAt).getTime() || 0));
+              setOrders(remoteOrders);
+            }
+          }
+        }, (err) => {
+          handleFirestoreError(err, OperationType.LIST, 'orders', false);
+          if (isQuotaExceededError(err)) unsubOrders();
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.LIST, 'orders', false);
+      }
+
+      try {
+        unsubUsers = onSnapshot(collection(db, 'users'), (snapshot) => {
+          if (!snapshot.empty || hasReceivedRemoteUsersRef.current) {
+            hasReceivedRemoteUsersRef.current = true;
+            const remoteUsers: User[] = [];
+            snapshot.forEach((docSnap) => {
+              const data = docSnap.data();
+              if (data && (data.id || docSnap.id)) {
+                remoteUsers.push(normalizeUser({ ...data, id: data.id || docSnap.id }));
+              }
+            });
+            const hasDemoInRemote = remoteUsers.some((u) => u.id === DEMO_USER.id);
+            const authoritativeUsers = hasDemoInRemote ? remoteUsers : [DEMO_USER, ...remoteUsers];
+
+            setAllRegisteredUsers(authoritativeUsers);
+            try {
+              localStorage.setItem('pizzeria_oz_registered_users', JSON.stringify(authoritativeUsers));
+            } catch {}
+
+            setUser((currentUser) => {
+              if (!currentUser) return null;
+              const cleanCurrent = String(currentUser.cedula || '').replace(/[^0-9]/g, '');
+              const match = remoteUsers.find(
+                (ru) =>
+                  ru.id === currentUser.id ||
+                  (cleanCurrent && String(ru.cedula || '').replace(/[^0-9]/g, '') === cleanCurrent)
+              );
+              return match ? normalizeUser({ ...currentUser, ...match }) : currentUser;
+            });
+          }
+        }, (err) => {
+          handleFirestoreError(err, OperationType.LIST, 'users', false);
+          if (isQuotaExceededError(err)) unsubUsers();
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.LIST, 'users', false);
+      }
+    } else if (user && user.id !== DEMO_USER.id) {
+      // Customer session: only subscribe to this user's own profile & orders (saves ~95% of reads)
+      try {
+        unsubUsers = onSnapshot(doc(db, 'users', user.id), (docSnap) => {
+          if (docSnap.exists()) {
+            const remoteUser = normalizeUser({ ...docSnap.data(), id: docSnap.id });
+            setUser((curr) => (curr && curr.id === remoteUser.id ? normalizeUser({ ...curr, ...remoteUser }) : curr));
+            setAllRegisteredUsers((prev) => {
+              const next = [...prev.filter((u) => u.id !== remoteUser.id), remoteUser];
+              try {
+                localStorage.setItem('pizzeria_oz_registered_users', JSON.stringify(next));
+              } catch {}
+              return next;
+            });
+          }
+        }, (err) => {
+          handleFirestoreError(err, OperationType.GET, `users/${user.id}`, false);
+          if (isQuotaExceededError(err)) unsubUsers();
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.GET, `users/${user.id}`, false);
+      }
+
+      try {
+        const userOrdersQuery = query(collection(db, 'orders'), where('userId', '==', user.id));
+        unsubOrders = onSnapshot(userOrdersQuery, (snapshot) => {
+          if (!snapshot.empty) {
+            const remoteUserOrders: Order[] = [];
+            snapshot.forEach((docSnap) => {
+              const normalized = normalizeOrder({ ...docSnap.data(), id: docSnap.data()?.id || docSnap.id });
+              if (normalized) remoteUserOrders.push(normalized);
+            });
+            if (remoteUserOrders.length > 0) {
+              setOrders((prev) => {
+                const map = new Map<string, Order>();
+                for (const o of prev) map.set(o.id, o);
+                for (const ro of remoteUserOrders) map.set(ro.id, ro);
+                return Array.from(map.values()).sort(
+                  (a, b) => (new Date(b.createdAt).getTime() || 0) - (new Date(a.createdAt).getTime() || 0)
+                );
+              });
+            }
+          }
+        }, (err) => {
+          handleFirestoreError(err, OperationType.LIST, 'orders', false);
+          if (isQuotaExceededError(err)) unsubOrders();
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.LIST, 'orders', false);
+      }
+    }
+
+    return () => {
       unsubOrders();
       unsubUsers();
     };
-  }, []);
+  }, [user?.id, isAdminAuthenticated]);
 
   // Contact Messages
   const [contactMessages, setContactMessages] = useState<ContactMessage[]>(() => {
@@ -1086,6 +1176,8 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
       return [DEMO_USER];
     }
   });
+  const allRegisteredUsersRef = useRef<User[]>(allRegisteredUsers);
+  allRegisteredUsersRef.current = allRegisteredUsers;
 
   // Sync to localStorage
   useEffect(() => {
@@ -1244,9 +1336,9 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     return sum + itemUnitPrice * (Number(item?.quantity) || 0);
   }, 0);
 
-  // Helper to load registered users (Firestore authoritative when online, local fallback offline)
+  // Helper to load registered users (Firestore once per session when online, local fallback on quota/offline)
   const loadMergedRegisteredUsers = async (fetchRemote: boolean): Promise<User[]> => {
-    if (fetchRemote) {
+    if (fetchRemote && !quotaExceededRef.current && !hasReceivedRemoteUsersRef.current) {
       try {
         const snapshot = await getDocs(collection(db, 'users'));
         const remoteUsers: User[] = [];
@@ -1272,7 +1364,7 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     }
 
     const mergedMap = new Map<string, User>();
-    for (const u of allRegisteredUsers) {
+    for (const u of allRegisteredUsersRef.current) {
       mergedMap.set(u.id, normalizeUser(u));
     }
     try {
