@@ -128,6 +128,10 @@ export const AdminPanel: React.FC = () => {
     adjustUserLoyalty,
     adminResetUserPassword,
     deleteUser,
+    pizzaFlavors,
+    addPizzaFlavor,
+    deletePizzaFlavor,
+    resetPizzaFlavorsToDefault,
   } = useStore();
 
   const [activeTab, setActiveTab] = useState<'productos' | 'textos' | 'logo' | 'pedidos' | 'fidelizacion'>('productos');
@@ -244,6 +248,12 @@ export const AdminPanel: React.FC = () => {
   const [resetPassUserId, setResetPassUserId] = useState<string | null>(null);
   const [resetPassValue, setResetPassValue] = useState<string>('');
   const [confirmDeleteUserId, setConfirmDeleteUserId] = useState<string | null>(null);
+
+  // Flavor manager for "Arma tu pizza / Arma tu metro"
+  const [showFlavorManager, setShowFlavorManager] = useState(false);
+  const [newFlavorName, setNewFlavorName] = useState('');
+  const [newFlavorDesc, setNewFlavorDesc] = useState('');
+  const [confirmResetFlavors, setConfirmResetFlavors] = useState(false);
 
   // Quick Photo Change Modal
   const [photoModalProduct, setPhotoModalProduct] = useState<Product | null>(null);
@@ -677,6 +687,20 @@ export const AdminPanel: React.FC = () => {
                       </button>
 
                       <button
+                        type="button"
+                        onClick={() => setShowFlavorManager((prev) => !prev)}
+                        className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all shadow-sm cursor-pointer border ${
+                          showFlavorManager
+                            ? 'bg-amber-500/20 border-amber-400 text-amber-300'
+                            : 'bg-stone-900 hover:bg-stone-800 border-stone-700 text-amber-300'
+                        }`}
+                        title="Agregar o eliminar sabores disponibles en Arma tu Pizza y Arma tu Metro"
+                      >
+                        <Sparkles className="w-3.5 h-3.5" />
+                        <span>Sabores Arma tu Pizza/Metro ({pizzaFlavors.length})</span>
+                      </button>
+
+                      <button
                         onClick={openCreateModal}
                         className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-amber-500 hover:bg-amber-400 text-stone-950 rounded-xl text-xs font-bold transition-all shadow-sm cursor-pointer"
                       >
@@ -698,6 +722,138 @@ export const AdminPanel: React.FC = () => {
                       </button>
                     </div>
                   </div>
+
+                  {showFlavorManager && (
+                    <div className="p-4 sm:p-5 rounded-2xl bg-stone-950/90 border border-amber-500/40 space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <h3 className="text-sm font-bold text-amber-400 uppercase tracking-wider flex items-center gap-2">
+                            <Sparkles className="w-4 h-4" />
+                            <span>Sabores de "Arma tu Pizza" y "Arma tu Metro" ({pizzaFlavors.length})</span>
+                          </h3>
+                          <p className="text-[11px] text-stone-400 mt-0.5">
+                            Los clientes eligen hasta 2 sabores incluidos y cada adicional cuesta $50. Cualquier cambio se aplica al instante.
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          {confirmResetFlavors ? (
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  resetPizzaFlavorsToDefault();
+                                  setConfirmResetFlavors(false);
+                                }}
+                                className="px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-stone-950 text-[11px] font-bold cursor-pointer"
+                              >
+                                Sí, restablecer
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmResetFlavors(false)}
+                                className="px-2 py-1.5 rounded-lg bg-stone-800 hover:bg-stone-700 text-stone-300 text-[11px] cursor-pointer"
+                              >
+                                Cancelar
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmResetFlavors(true)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-stone-900 hover:bg-stone-800 border border-stone-700 text-stone-300 text-[11px] cursor-pointer"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              <span>Restablecer originales</span>
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => setShowFlavorManager(false)}
+                            className="p-1.5 rounded-lg bg-stone-900 hover:bg-stone-800 text-stone-400 hover:text-white cursor-pointer"
+                            title="Cerrar gestor de sabores"
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Add New Flavor Form */}
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          const res = addPizzaFlavor(newFlavorName, newFlavorDesc);
+                          if (res.ok) {
+                            setNewFlavorName('');
+                            setNewFlavorDesc('');
+                          } else {
+                            showToast(res.error || 'No se pudo agregar el sabor.');
+                          }
+                        }}
+                        className="flex flex-col sm:flex-row gap-2"
+                      >
+                        <input
+                          type="text"
+                          value={newFlavorName}
+                          onChange={(e) => setNewFlavorName(e.target.value)}
+                          placeholder="Nuevo sabor (ej: Rúcula y Parmesano, Cheddar, Cebolla Caramelizada)"
+                          className="flex-1 px-3 py-2 bg-stone-900 border border-stone-700 rounded-xl text-xs text-white placeholder-stone-500 focus:outline-none focus:border-amber-500"
+                          required
+                        />
+                        <input
+                          type="text"
+                          value={newFlavorDesc}
+                          onChange={(e) => setNewFlavorDesc(e.target.value)}
+                          placeholder="Descripción breve (opcional)"
+                          className="flex-1 px-3 py-2 bg-stone-900 border border-stone-700 rounded-xl text-xs text-white placeholder-stone-500 focus:outline-none focus:border-amber-500"
+                        />
+                        <button
+                          type="submit"
+                          className="inline-flex items-center justify-center gap-1.5 px-4 py-2 bg-amber-500 hover:bg-amber-400 text-stone-950 rounded-xl text-xs font-bold shrink-0 cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>Agregar Sabor</span>
+                        </button>
+                      </form>
+
+                      {/* Existing Flavors Grid */}
+                      {pizzaFlavors.length === 0 ? (
+                        <div className="p-4 rounded-xl bg-stone-900/60 border border-stone-800 text-center text-xs text-stone-400">
+                          No hay sabores cargados. Agregá uno arriba o restablecé los originales.
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-64 overflow-y-auto pr-1">
+                          {pizzaFlavors.map((flv) => (
+                            <div
+                              key={flv.id}
+                              className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-stone-900/80 border border-stone-800 hover:border-stone-700"
+                            >
+                              <div className="min-w-0">
+                                <div className="font-semibold text-xs text-white truncate">{flv.name}</div>
+                                {flv.description && (
+                                  <div className="text-[10px] text-stone-400 truncate">{flv.description}</div>
+                                )}
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const res = deletePizzaFlavor(flv.id);
+                                  if (!res.ok) {
+                                    showToast(res.error || 'No se pudo eliminar el sabor.');
+                                  }
+                                }}
+                                className="p-1.5 rounded-lg bg-rose-950/50 hover:bg-rose-900/80 border border-rose-500/40 text-rose-300 shrink-0 cursor-pointer transition-colors"
+                                title={`Eliminar sabor "${flv.name}"`}
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-emerald-950/30 border border-emerald-800/40 text-emerald-300 text-[11px]">
                     <Cloud className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
@@ -815,9 +971,14 @@ export const AdminPanel: React.FC = () => {
 
                                 <td className="py-2.5 px-4 whitespace-nowrap">
                                   {p.supportsCustomFlavors || p.id.includes('arma-tu') ? (
-                                    <span className="text-amber-400 text-[11px] font-medium">
-                                      ✓ Arma tu pizza
-                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => setShowFlavorManager(true)}
+                                      className="text-amber-400 hover:text-amber-300 underline decoration-amber-500/50 text-[11px] font-medium cursor-pointer"
+                                      title="Abrir gestor de sabores disponibles"
+                                    >
+                                      ✓ Editar sabores ({pizzaFlavors.length})
+                                    </button>
                                   ) : (
                                     <span className="text-stone-500 text-[11px]">
                                       Receta fija
