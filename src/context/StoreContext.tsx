@@ -3,7 +3,7 @@ import { db } from '../firebase';
 import React, { createContext, useContext, useState, useEffect, useRef, ReactNode } from 'react';
 import { Product, CartItem, User, Order, ContactMessage, DeliveryMethod, PaymentMethod, OrderStatus, BurgerTier } from '../types';
 import { INITIAL_PRODUCTS } from '../data/products';
-import { calculateExtraFlavorsCost } from '../data/pizzaFlavors';
+import { calculateExtraFlavorsCost, BASE_32CM_FLAVORS, PizzaFlavor } from '../data/pizzaFlavors';
 import { hashPassword, verifyPassword } from '../utils/password';
 
 enum OperationType {
@@ -255,6 +255,18 @@ export function formatScheduleHoursText(
   return `${daysLabel} de ${openTime} a ${closeTime} hs`;
 }
 
+function normalizeCustomFlavors(raw: any, fallback: PizzaFlavor[]): PizzaFlavor[] {
+  if (!Array.isArray(raw)) return fallback;
+  return raw
+    .filter((item) => item && typeof item === 'object' && typeof item.name === 'string' && item.name.trim())
+    .map((item, idx) => ({
+      id: typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `flv-${idx}-${Date.now().toString(36)}`,
+      name: item.name.trim(),
+      description: typeof item.description === 'string' ? item.description.trim() : '',
+      ...(item.isExtraMuzza ? { isExtraMuzza: true } : {}),
+    }));
+}
+
 export function extractTimeRangeFromText(text: string): { openTime: string; closeTime: string } | null {
   const match = /\b(\d{1,2})[:.](\d{2})\s*(?:a|-|hasta)\s*(\d{1,2})[:.](\d{2})\b/i.exec(text || '');
   if (!match) return null;
@@ -356,6 +368,7 @@ function normalizeSettings(raw: any, fallback: StoreSettings): StoreSettings {
     storySeal1: typeof safeObj.storySeal1 === 'string' ? safeObj.storySeal1 : fallback.storySeal1,
     storySeal2: typeof safeObj.storySeal2 === 'string' ? safeObj.storySeal2 : fallback.storySeal2,
     storySeal3: typeof safeObj.storySeal3 === 'string' ? safeObj.storySeal3 : fallback.storySeal3,
+    customFlavors: normalizeCustomFlavors(safeObj.customFlavors, fallback.customFlavors),
   };
 }
 
@@ -446,6 +459,7 @@ export interface StoreSettings {
   storySeal1: string;
   storySeal2: string;
   storySeal3: string;
+  customFlavors: PizzaFlavor[];
 }
 
 export function evaluateStoreOpen(
@@ -558,6 +572,10 @@ interface StoreContextType {
   
   storeSettings: StoreSettings;
   updateStoreSettings: (settings: Partial<StoreSettings>) => void;
+  pizzaFlavors: PizzaFlavor[];
+  addPizzaFlavor: (name: string, description?: string) => { ok: boolean; error?: string };
+  deletePizzaFlavor: (flavorId: string) => { ok: boolean; error?: string };
+  resetPizzaFlavorsToDefault: () => void;
   isStoreCurrentlyOpen: boolean;
   storeStatusReason: StoreStatusReason;
   
@@ -657,6 +675,7 @@ const DEFAULT_SETTINGS: StoreSettings = {
   storySeal1: 'Ingredientes Frescos',
   storySeal2: '8 Porciones Clásicas',
   storySeal3: 'Receta Exclusiva 2020',
+  customFlavors: BASE_32CM_FLAVORS,
 };
 
 const DEMO_USER: User = {
@@ -2114,6 +2133,60 @@ Quedo a la espera de su confirmación para comenzar la preparación. ¡Muchas gr
       });
   };
 
+  const pizzaFlavors = storeSettings.customFlavors;
+
+  const addPizzaFlavor = (name: string, description: string = ''): { ok: boolean; error?: string } => {
+    if (!isAdminAuthenticated) {
+      return { ok: false, error: 'Acceso de superusuario requerido.' };
+    }
+    const cleanName = name.trim();
+    const cleanDesc = description.trim();
+    if (!cleanName) {
+      return { ok: false, error: 'Escribí el nombre del sabor.' };
+    }
+    const current = storeSettingsRef.current.customFlavors || [];
+    const exists = current.some((f) => f.name.toLowerCase() === cleanName.toLowerCase());
+    if (exists) {
+      return { ok: false, error: `El sabor "${cleanName}" ya existe en la lista.` };
+    }
+    const slug = cleanName
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '');
+    const newFlavor: PizzaFlavor = {
+      id: `${slug || 'sabor'}-${Date.now().toString(36)}`,
+      name: cleanName,
+      description: cleanDesc,
+    };
+    const nextFlavors = [...current, newFlavor];
+    updateStoreSettings({ customFlavors: nextFlavors });
+    showToast(`✓ Sabor "${cleanName}" agregado para Arma tu Pizza / Metro.`);
+    return { ok: true };
+  };
+
+  const deletePizzaFlavor = (flavorId: string): { ok: boolean; error?: string } => {
+    if (!isAdminAuthenticated) {
+      return { ok: false, error: 'Acceso de superusuario requerido.' };
+    }
+    const current = storeSettingsRef.current.customFlavors || [];
+    const target = current.find((f) => f.id === flavorId);
+    if (!target) {
+      return { ok: false, error: 'Sabor no encontrado.' };
+    }
+    const nextFlavors = current.filter((f) => f.id !== flavorId);
+    updateStoreSettings({ customFlavors: nextFlavors });
+    showToast(`✓ Sabor "${target.name}" eliminado.`);
+    return { ok: true };
+  };
+
+  const resetPizzaFlavorsToDefault = () => {
+    if (!isAdminAuthenticated) return;
+    updateStoreSettings({ customFlavors: BASE_32CM_FLAVORS });
+    showToast('✓ Sabores restablecidos a la lista original.');
+  };
+
   const sendContactMessage = (msg: Omit<ContactMessage, 'id' | 'date'>) => {
     const newMsg: ContactMessage = {
       ...msg,
@@ -2333,6 +2406,10 @@ Quedo a la espera de su confirmación para comenzar la preparación. ¡Muchas gr
         updateOrderStatus,
         storeSettings,
         updateStoreSettings,
+        pizzaFlavors,
+        addPizzaFlavor,
+        deletePizzaFlavor,
+        resetPizzaFlavorsToDefault,
         isStoreCurrentlyOpen,
         storeStatusReason,
         formatWhatsAppMessage,
