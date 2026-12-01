@@ -2,11 +2,11 @@ import React, { useState, useEffect } from 'react';
 import { X, Plus, Minus, ShoppingBag, Check, ShieldCheck, Sparkles, MessageSquare, Flame, UserPlus } from 'lucide-react';
 import { BurgerTier } from '../types';
 import { useStore } from '../context/StoreContext';
-import { ALL_PIZZA_FLAVORS, calculateExtraFlavorsCost } from '../data/pizzaFlavors';
+import { calculateExtraFlavorsCost } from '../data/pizzaFlavors';
 import { getProductCustomization } from '../utils/productCustomization';
 
 export const ProductDetailModal: React.FC = () => {
-  const { selectedProduct, setSelectedProduct, addToCart, setIsCartOpen, user, openAuthModal } = useStore();
+  const { selectedProduct, setSelectedProduct, addToCart, setIsCartOpen, user, openAuthModal, pizzaFlavors } = useStore();
   const [quantity, setQuantity] = useState(1);
   const [added, setAdded] = useState(false);
 
@@ -82,7 +82,7 @@ export const ProductDetailModal: React.FC = () => {
     }, 600);
   };
 
-  const filteredFlavors = ALL_PIZZA_FLAVORS.filter(
+  const filteredFlavors = pizzaFlavors.filter(
     (f) =>
       f.name.toLowerCase().includes(flavorSearch.toLowerCase()) ||
       (f.description && f.description.toLowerCase().includes(flavorSearch.toLowerCase()))
