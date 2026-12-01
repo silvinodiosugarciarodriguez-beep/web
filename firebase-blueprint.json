@@ -93,7 +93,8 @@
         "storyStarDesc": { "type": "string" },
         "storySeal1": { "type": "string" },
         "storySeal2": { "type": "string" },
-        "storySeal3": { "type": "string" }
+        "storySeal3": { "type": "string" },
+        "customFlavors": { "type": "array" }
       },
       "required": ["storeName", "whatsappNumber", "shippingFee", "freeShippingThreshold"]
     },
