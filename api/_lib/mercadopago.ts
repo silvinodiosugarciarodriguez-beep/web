@@ -189,34 +189,126 @@ export async function createMercadoPagoPreference(
     });
 
     const mpData = (await mpResponse.json().catch(() => ({}))) as Record<string, any>;
-    if (!mpResponse.ok || !mpData?.init_point) {
-      const causeMsg =
-        Array.isArray(mpData?.cause) && mpData.cause[0]?.description
-          ? String(mpData.cause[0].description)
-          : '';
+    const isTestToken = token.startsWith('TEST-');
+
+    if (mpResponse.ok && mpData?.init_point) {
       return {
-        status: 502,
+        status: 200,
         payload: {
-          ok: false,
+          ok: true,
           configured: true,
-          error:
-            causeMsg ||
-            mpData?.message ||
-            'Mercado Pago rechazó la creación del cobro. Revisá tu Access Token.',
+          apiUsed: 'preferences',
+          preferenceId: String(mpData.id || ''),
+          initPoint: String(isTestToken && mpData.sandbox_init_point ? mpData.sandbox_init_point : mpData.init_point),
+          total: finalTotal,
+          currency,
         },
       };
     }
 
-    const isTestToken = token.startsWith('TEST-');
+    const causeMsg =
+      Array.isArray(mpData?.cause) && mpData.cause[0]?.description
+        ? String(mpData.cause[0].description)
+        : '';
+    const prefErrorText = `${causeMsg} ${mpData?.message || ''} ${mpData?.code || ''}`.toLowerCase();
+
+    // If the app was created in Mercado Pago Developers as "Checkout Pro · API de Orders",
+    // try the unified Orders API (/v1/orders) automatically before failing.
+    if (mpResponse.status === 403 || prefErrorText.includes('unauthorized') || prefErrorText.includes('policy')) {
+      const orderItems = mpItems.map((it) => ({
+        title: it.title,
+        quantity: it.quantity,
+        unit_price: Number(it.unit_price).toFixed(2),
+      }));
+      const orderTotalStr = orderItems
+        .reduce((sum, it) => sum + Number(it.unit_price) * it.quantity, 0)
+        .toFixed(2);
+
+      const orderBody: Record<string, unknown> = {
+        type: 'online',
+        processing_mode: 'manual',
+        total_amount: orderTotalStr,
+        external_reference: orderId,
+        items: orderItems,
+        config: {
+          online: {
+            success_url: backUrls.success,
+            failure_url: backUrls.failure,
+            pending_url: backUrls.pending,
+            ...(origin.startsWith('https://') ? { auto_return: 'approved' } : {}),
+          },
+        },
+        ...(payerEmail
+          ? {
+              payer: {
+                email: payerEmail,
+              },
+            }
+          : {}),
+      };
+
+      const orderResp = await fetch('https://api.mercadopago.com/v1/orders', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+          'X-Idempotency-Key': `${orderId}-${Date.now()}`,
+        },
+        body: JSON.stringify(orderBody),
+      });
+
+      const orderData = (await orderResp.json().catch(() => ({}))) as Record<string, any>;
+      const orderCheckoutUrl =
+        orderData?.checkout_url ||
+        orderData?.type_response?.checkout_url ||
+        orderData?.config?.online?.checkout_url ||
+        orderData?.init_point;
+
+      if (orderResp.ok && orderCheckoutUrl) {
+        return {
+          status: 200,
+          payload: {
+            ok: true,
+            configured: true,
+            apiUsed: 'orders',
+            preferenceId: String(orderData.id || ''),
+            initPoint: String(orderCheckoutUrl),
+            total: finalTotal,
+            currency,
+          },
+        };
+      }
+
+      const orderErrMsg =
+        (Array.isArray(orderData?.errors) && orderData.errors[0]?.message) ||
+        (Array.isArray(orderData?.cause) && orderData.cause[0]?.description) ||
+        orderData?.message ||
+        '';
+      const combinedLower = `${prefErrorText} ${String(orderErrMsg).toLowerCase()}`;
+
+      if (combinedLower.includes('unauthorized') || combinedLower.includes('policy')) {
+        return {
+          status: 403,
+          payload: {
+            ok: false,
+            configured: true,
+            policyUnauthorized: true,
+            error:
+              'Mercado Pago bloqueó temporalmente la autorización de la cuenta (UNAUTHORIZED). Podés elegir "Pagar al recibir (Tarjeta con POS o Efectivo)" para confirmar tu pedido ahora.',
+          },
+        };
+      }
+    }
+
     return {
-      status: 200,
+      status: 502,
       payload: {
-        ok: true,
+        ok: false,
         configured: true,
-        preferenceId: String(mpData.id || ''),
-        initPoint: String(isTestToken && mpData.sandbox_init_point ? mpData.sandbox_init_point : mpData.init_point),
-        total: finalTotal,
-        currency,
+        error:
+          causeMsg ||
+          mpData?.message ||
+          'Mercado Pago rechazó la creación del cobro. Revisá tu Access Token.',
       },
     };
   } catch {
@@ -282,6 +374,51 @@ export async function verifyMercadoPagoPayment(params: {
         const searchData = (await resp.json().catch(() => null)) as { results?: Record<string, any>[] } | null;
         const results = Array.isArray(searchData?.results) ? searchData.results : [];
         payment = results.find((p) => p?.status === 'approved') || results[0] || null;
+      }
+
+      // Fallback check via Orders API (/v1/orders) if not found in /v1/payments/search
+      if (!payment) {
+        const endDate = new Date();
+        const beginDate = new Date(endDate.getTime() - 48 * 60 * 60 * 1000);
+        const ordersUrl = `https://api.mercadopago.com/v1/orders?begin_date=${encodeURIComponent(
+          beginDate.toISOString()
+        )}&end_date=${encodeURIComponent(endDate.toISOString())}&external_reference=${encodeURIComponent(orderId)}`;
+        const orderSearchResp = await fetch(ordersUrl, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (orderSearchResp.ok) {
+          const orderSearchData = (await orderSearchResp.json().catch(() => null)) as {
+            data?: Record<string, any>[];
+            results?: Record<string, any>[];
+          } | null;
+          const orderResults = Array.isArray(orderSearchData?.data)
+            ? orderSearchData.data
+            : Array.isArray(orderSearchData?.results)
+            ? orderSearchData.results
+            : [];
+          const matchedOrder =
+            orderResults.find((o) => o?.status === 'processed') || orderResults[0] || null;
+          if (matchedOrder && matchedOrder.id) {
+            const firstPayment = matchedOrder?.transactions?.payments?.[0];
+            const mappedStatus =
+              matchedOrder.status === 'processed'
+                ? 'approved'
+                : firstPayment?.status || String(matchedOrder.status || 'pending');
+            return {
+              status: 200,
+              payload: {
+                ok: true,
+                configured: true,
+                verified: true,
+                paymentId: String(firstPayment?.id || matchedOrder.id),
+                status: mappedStatus,
+                statusDetail: String(firstPayment?.status_detail || matchedOrder.status_detail || ''),
+                transactionAmount: Number(firstPayment?.amount || matchedOrder.total_amount) || 0,
+                orderId: String(matchedOrder.external_reference || orderId),
+              },
+            };
+          }
+        }
       }
     }
 
