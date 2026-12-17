@@ -82,6 +82,7 @@ export const CheckoutModal: React.FC = () => {
   // Error state
   const [formError, setFormError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const formContainerRef = React.useRef<HTMLFormElement | null>(null);
 
   // Prefill with user profile if available
   useEffect(() => {
@@ -117,6 +118,12 @@ export const CheckoutModal: React.FC = () => {
       setFormError(mpPaymentFeedback);
     }
   }, [mpPaymentFeedback]);
+
+  useEffect(() => {
+    if (formError && formContainerRef.current) {
+      formContainerRef.current.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, [formError]);
 
   if (!isCheckoutModalOpen) return null;
 
@@ -174,8 +181,8 @@ export const CheckoutModal: React.FC = () => {
   const hasUnclaimedReward = Boolean(
     user && ((user.loyalty?.unclaimedRewards ?? 0) > 0 || (user.loyalty?.stampsCount ?? 0) >= 8)
   );
-  const rewardDiscount = isRewardRedeemActive && hasUnclaimedReward ? 270 : 0;
-  const finalTotal = Math.max(0, cartSubtotal + shippingFee - rewardDiscount);
+  const rewardActive = Boolean(isRewardRedeemActive && hasUnclaimedReward);
+  const finalTotal = Math.max(0, cartSubtotal + shippingFee);
 
   // Change calculation
   const parsedCash = parseFloat(cashBillAmount) || 0;
@@ -220,7 +227,7 @@ export const CheckoutModal: React.FC = () => {
       return;
     }
 
-    if (resolvedPaymentMethod === 'mercadopago' && !hasAnyMercadoPagoOption) {
+    if (resolvedPaymentMethod === 'mercadopago' && finalTotal > 0 && !hasAnyMercadoPagoOption) {
       setFormError('Mercado Pago aún no está activado por el local. Elegí "Pagar al recibir (Efectivo o POS)" para confirmar ahora.');
       return;
     }
@@ -263,7 +270,7 @@ export const CheckoutModal: React.FC = () => {
         customerNotes: customerNotes.trim(),
       };
 
-      if (resolvedPaymentMethod === 'mercadopago') {
+      if (resolvedPaymentMethod === 'mercadopago' && finalTotal > 0) {
         if (mpApiConfigured) {
           const mpRes = await startMercadoPagoCheckout(orderPayload);
           if (!mpRes.ok || !mpRes.initPoint) {
@@ -349,7 +356,7 @@ export const CheckoutModal: React.FC = () => {
         </div>
 
         {/* Scrollable Form Body */}
-        <form onSubmit={handleSubmitOrder} className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-6">
+        <form ref={formContainerRef} noValidate onSubmit={handleSubmitOrder} className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-6">
           {isStoreClosed && (
             <div className="p-3.5 bg-rose-50 border border-rose-300 rounded-xl flex items-start gap-2.5 text-xs text-rose-900">
               <AlertCircle className="w-4 h-4 shrink-0 text-rose-600 mt-0.5" />
@@ -362,9 +369,28 @@ export const CheckoutModal: React.FC = () => {
 
           {/* Form Error Banner */}
           {formError && (
-            <div className="p-3.5 bg-rose-50 border border-rose-200 rounded-lg flex items-center gap-2.5 text-xs text-rose-800">
-              <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
-              <span>{formError}</span>
+            <div className="p-3.5 bg-rose-50 border border-rose-200 rounded-xl space-y-2.5 text-xs text-rose-800">
+              <div className="flex items-start gap-2.5">
+                <AlertCircle className="w-4 h-4 shrink-0 text-rose-600 mt-0.5" />
+                <span className="leading-relaxed">{formError}</span>
+              </div>
+              {paymentGroup === 'mercadopago' && (
+                <div className="pl-6">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPaymentGroup('on_delivery');
+                      setOnDeliverySubMethod('pos');
+                      setFormError(null);
+                      setMpPaymentFeedback(null);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-stone-900 hover:bg-stone-800 text-white font-bold text-[11px] transition-colors cursor-pointer"
+                  >
+                    <CreditCard className="w-3.5 h-3.5" />
+                    <span>Pagar con Tarjeta al recibir (POS)</span>
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
@@ -598,9 +624,9 @@ export const CheckoutModal: React.FC = () => {
               3. Forma de Pago
             </h3>
 
-            <div className={`grid grid-cols-1 ${storeSettings.mercadoPagoEnabled ? 'sm:grid-cols-2' : ''} gap-3`}>
+            <div className={`grid grid-cols-1 ${storeSettings.mercadoPagoEnabled && finalTotal > 0 ? 'sm:grid-cols-2' : ''} gap-3`}>
               {/* Option 1: Pagar con Mercado Pago */}
-              {storeSettings.mercadoPagoEnabled && (
+              {storeSettings.mercadoPagoEnabled && finalTotal > 0 && (
                 <label
                   onClick={() => {
                     setPaymentGroup('mercadopago');
@@ -860,7 +886,7 @@ export const CheckoutModal: React.FC = () => {
           {/* Order Summary Breakdown */}
           <div className="p-4 bg-stone-100 rounded-xl space-y-2 text-xs text-stone-700">
             <div className="font-semibold text-stone-900 pb-1 border-b border-stone-200">
-              Resumen del Pedido ({cart.reduce((s, i) => s + i.quantity, 0)} productos)
+              Resumen del Pedido ({cart.reduce((s, i) => s + i.quantity, 0) + (rewardActive ? 1 : 0)} productos)
             </div>
 
             <div className="space-y-1.5 py-1">
@@ -880,6 +906,20 @@ export const CheckoutModal: React.FC = () => {
                   </span>
                 </div>
               ))}
+
+              {rewardActive && (
+                <div className="flex justify-between items-start text-emerald-800 bg-emerald-50/80 px-2 py-1.5 rounded-lg border border-emerald-200">
+                  <div>
+                    <span className="font-bold">🎁 1x Pizzeta Muzzarella 32 cm</span>
+                    <span className="text-[11px] text-emerald-700 block">
+                      Premio Club OZ · 8 Porciones
+                    </span>
+                  </div>
+                  <span className="font-mono tabular-nums text-emerald-700 font-extrabold">
+                    GRATIS ($0)
+                  </span>
+                </div>
+              )}
             </div>
 
             {/* Loyalty Reward Banner */}
@@ -889,7 +929,7 @@ export const CheckoutModal: React.FC = () => {
                   <Gift className="w-4 h-4 text-emerald-600 shrink-0" />
                   <div className="text-[11px] text-emerald-900 leading-tight">
                     <strong className="block text-emerald-800">¡Premio 8 Porciones disponible!</strong>
-                    Canjeá 1 Pizzeta Muzzarella o Fainá gratis
+                    Suma 1 Pizzeta Muzzarella 32 cm gratis a este pedido
                   </div>
                 </div>
                 <label className="flex items-center gap-1.5 px-2 py-1 bg-white rounded-md border border-emerald-300 shadow-xs cursor-pointer select-none shrink-0">
@@ -899,7 +939,7 @@ export const CheckoutModal: React.FC = () => {
                     onChange={(e) => setIsRewardRedeemActive(e.target.checked)}
                     className="rounded text-emerald-600 focus:ring-emerald-500"
                   />
-                  <span className="text-[11px] font-bold text-emerald-800">Canjear (-$270)</span>
+                  <span className="text-[11px] font-bold text-emerald-800">Canjear (+1 Muzzarella)</span>
                 </label>
               </div>
             )}
@@ -920,13 +960,13 @@ export const CheckoutModal: React.FC = () => {
               </span>
             </div>
 
-            {rewardDiscount > 0 && (
+            {rewardActive && (
               <div className="flex justify-between text-emerald-700 font-semibold">
                 <span className="flex items-center gap-1">
                   <Gift className="w-3.5 h-3.5 text-emerald-600" />
-                  <span>Descuento Premio 8 Porciones</span>
+                  <span>+1 Pizzeta Muzzarella 32 cm (Premio)</span>
                 </span>
-                <span className="font-mono tabular-nums font-bold">-$270</span>
+                <span className="font-mono tabular-nums font-bold">GRATIS ($0)</span>
               </div>
             )}
 
@@ -949,6 +989,32 @@ export const CheckoutModal: React.FC = () => {
             </div>
           </div>
 
+          {formError && (
+            <div className="p-3.5 bg-rose-50 border border-rose-300 rounded-xl space-y-2.5 text-xs text-rose-900">
+              <div className="flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 text-rose-600 mt-0.5" />
+                <span className="font-medium leading-relaxed">{formError}</span>
+              </div>
+              {paymentGroup === 'mercadopago' && (
+                <div className="pl-6">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPaymentGroup('on_delivery');
+                      setOnDeliverySubMethod('pos');
+                      setFormError(null);
+                      setMpPaymentFeedback(null);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-stone-900 hover:bg-stone-800 text-white font-bold text-[11px] transition-colors cursor-pointer"
+                  >
+                    <CreditCard className="w-3.5 h-3.5" />
+                    <span>Pagar con Tarjeta al recibir (POS)</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Action Buttons */}
           <div className="pt-2 flex flex-col-reverse sm:flex-row gap-3">
             <button
@@ -967,17 +1033,17 @@ export const CheckoutModal: React.FC = () => {
               disabled={
                 isSubmitting ||
                 isStoreClosed ||
-                (paymentGroup === 'mercadopago' && !hasAnyMercadoPagoOption)
+                (paymentGroup === 'mercadopago' && finalTotal > 0 && !hasAnyMercadoPagoOption)
               }
               className={`flex-1 flex items-center justify-center gap-2 px-6 py-3.5 disabled:bg-stone-400 disabled:cursor-not-allowed active:scale-[0.99] text-white rounded-lg font-bold text-sm transition-all shadow-sm cursor-pointer ${
-                paymentGroup === 'mercadopago' && mpApiConfigured
+                paymentGroup === 'mercadopago' && finalTotal > 0 && mpApiConfigured
                   ? 'bg-sky-600 hover:bg-sky-700'
                   : 'bg-emerald-700 hover:bg-emerald-800'
               }`}
             >
               {isSubmitting ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
-              ) : paymentGroup === 'mercadopago' ? (
+              ) : paymentGroup === 'mercadopago' && finalTotal > 0 ? (
                 <ShieldCheck className="w-4 h-4" />
               ) : (
                 <MessageCircle className="w-4 h-4" />
@@ -987,7 +1053,7 @@ export const CheckoutModal: React.FC = () => {
                   ? 'Local Cerrado Momentáneamente'
                   : isSubmitting
                   ? 'Procesando...'
-                  : paymentGroup === 'mercadopago' && mpApiConfigured
+                  : paymentGroup === 'mercadopago' && finalTotal > 0 && mpApiConfigured
                   ? `Pagar $${finalTotal.toLocaleString('es-AR')} con Mercado Pago`
                   : 'Confirmar y Enviar Pedido a WhatsApp OZ'}
               </span>

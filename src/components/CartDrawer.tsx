@@ -34,9 +34,9 @@ export const CartDrawer: React.FC = () => {
   const hasUnclaimedReward = Boolean(
     user && ((user.loyalty?.unclaimedRewards ?? 0) > 0 || (user.loyalty?.stampsCount ?? 0) >= 8)
   );
-  const rewardDiscount = isRewardRedeemActive && hasUnclaimedReward ? 270 : 0;
+  const rewardActive = Boolean(isRewardRedeemActive && hasUnclaimedReward);
   const estimatedShipping = cartSubtotal >= storeSettings.freeShippingThreshold ? 0 : storeSettings.shippingFee;
-  const estimatedTotal = Math.max(0, cartSubtotal + estimatedShipping - rewardDiscount);
+  const estimatedTotal = Math.max(0, cartSubtotal + estimatedShipping);
 
   const handleProceedToCheckout = () => {
     if (isStoreClosed) {
@@ -77,7 +77,7 @@ export const CartDrawer: React.FC = () => {
           <div className="flex items-center gap-2.5">
             <ShoppingBag className="w-5 h-5 text-stone-900" />
             <h3 className="font-serif font-bold text-lg text-stone-900">
-              Tu Pedido ({cart.reduce((sum, i) => sum + i.quantity, 0)})
+              Tu Pedido ({cart.reduce((sum, i) => sum + i.quantity, 0) + (rewardActive ? 1 : 0)})
             </h3>
           </div>
           <button
@@ -115,8 +115,9 @@ export const CartDrawer: React.FC = () => {
 
         {/* Cart Item List */}
         <div className="flex-1 overflow-y-auto p-5 divide-y divide-stone-100 space-y-4">
-          {cart.length > 0 ? (
-            cart.map((cartItem, index) => {
+          {cart.length > 0 || rewardActive ? (
+            <>
+              {cart.map((cartItem, index) => {
               const { product, quantity, selectedFlavors, extraFlavorsCost, observations } = cartItem;
               const basePrice = cartItem.unitPrice ?? product.price;
               const unitPrice = basePrice + (extraFlavorsCost || 0);
@@ -297,7 +298,45 @@ export const CartDrawer: React.FC = () => {
                   </div>
                 </div>
               );
-            })
+              })}
+
+              {rewardActive && (
+                <div className="pt-4 first:pt-0 flex gap-4">
+                  <div className="w-20 h-20 rounded-xl bg-emerald-50 overflow-hidden shrink-0 border-2 border-emerald-400">
+                    <img
+                      src="/assets/images/pizza_muzzarella_oz_1792935617970.jpg"
+                      alt="Pizzeta Muzzarella Gratis"
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+                  <div className="flex-1 flex flex-col justify-between min-w-0">
+                    <div>
+                      <div className="flex justify-between items-start gap-2">
+                        <h4 className="font-semibold text-sm text-emerald-950 leading-tight">
+                          🎁 Pizzeta Muzzarella 32 cm
+                        </h4>
+                        <button
+                          onClick={() => setIsRewardRedeemActive(false)}
+                          className="text-stone-400 hover:text-rose-600 p-1 rounded transition-colors shrink-0"
+                          aria-label="Quitar premio del pedido"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                      <span className="inline-block mt-1 px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                        Premio Club OZ · 8 Porciones
+                      </span>
+                    </div>
+                    <div className="mt-2 flex items-center justify-between">
+                      <span className="text-xs text-stone-500">1 unidad</span>
+                      <span className="text-sm font-extrabold font-mono text-emerald-700">
+                        GRATIS ($0)
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </>
           ) : (
             <div className="h-full flex flex-col items-center justify-center text-center p-6 text-stone-400">
               <ShoppingBag className="w-12 h-12 mb-3 stroke-[1.5] text-stone-300" />
@@ -310,7 +349,7 @@ export const CartDrawer: React.FC = () => {
         </div>
 
         {/* Footer Subtotal & Action CTA */}
-        {cart.length > 0 && (
+        {(cart.length > 0 || rewardActive) && (
           <div className="p-5 border-t border-stone-200 bg-stone-50 space-y-3">
             {isStoreClosed && (
               <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-900 flex items-start gap-2">
@@ -328,7 +367,7 @@ export const CartDrawer: React.FC = () => {
                   <Gift className="w-4 h-4 text-emerald-600 shrink-0" />
                   <div className="text-[11px] text-emerald-950 leading-tight">
                     <strong className="block text-emerald-800">¡Premio 8 Porciones listo!</strong>
-                    <span>Pizzeta Muzzarella o Fainá Gratis</span>
+                    <span>Suma 1 Pizzeta Muzzarella 32 cm Gratis</span>
                   </div>
                 </div>
                 <label className="flex items-center gap-1.5 px-2.5 py-1 bg-white rounded-lg border border-emerald-300 shadow-xs cursor-pointer select-none shrink-0">
@@ -338,7 +377,7 @@ export const CartDrawer: React.FC = () => {
                     onChange={(e) => setIsRewardRedeemActive(e.target.checked)}
                     className="rounded text-emerald-600 focus:ring-emerald-500"
                   />
-                  <span className="text-[11px] font-bold text-emerald-800">Canjear (-$270)</span>
+                  <span className="text-[11px] font-bold text-emerald-800">Canjear (+1 Muzzarella)</span>
                 </label>
               </div>
             )}
@@ -358,13 +397,13 @@ export const CartDrawer: React.FC = () => {
                   )}
                 </span>
               </div>
-              {rewardDiscount > 0 && (
+              {rewardActive && (
                 <div className="flex justify-between text-emerald-700 font-semibold">
                   <span className="flex items-center gap-1">
                     <Gift className="w-3.5 h-3.5 text-emerald-600" />
-                    <span>Premio Club 8 Porciones</span>
+                    <span>+1 Pizzeta Muzzarella 32 cm (Premio)</span>
                   </span>
-                  <span className="font-mono font-bold">-$270</span>
+                  <span className="font-mono font-bold">GRATIS ($0)</span>
                 </div>
               )}
               <div className="pt-2 border-t border-stone-200 flex justify-between items-baseline font-bold text-stone-900 text-base">

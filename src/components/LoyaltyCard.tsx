@@ -23,7 +23,15 @@ interface LoyaltyCardProps {
 }
 
 export const LoyaltyCard: React.FC<LoyaltyCardProps> = ({ compact = false, onRedeemClick }) => {
-  const { user, storeSettings, isRewardRedeemActive, setIsRewardRedeemActive, showToast } = useStore();
+  const {
+    user,
+    storeSettings,
+    isRewardRedeemActive,
+    setIsRewardRedeemActive,
+    setIsCartOpen,
+    setIsUserDashboardOpen,
+    showToast,
+  } = useStore();
   const [activeView, setActiveView] = useState<'tarjeta' | 'rueda'>('tarjeta');
   const [showRulesModal, setShowRulesModal] = useState(false);
 
@@ -444,22 +452,31 @@ export const LoyaltyCard: React.FC<LoyaltyCardProps> = ({ compact = false, onRed
                 <span>¡Premio Disponible!</span>
               </div>
               <h4 className="font-serif font-bold text-base sm:text-lg text-white">
-                1 Pizzeta Muzzarella o Fainá Gratis
+                1 Pizzeta Muzzarella 32 cm Gratis
               </h4>
               <p className="text-xs text-emerald-100/90 mt-0.5">
-                Activá el canje para descontar -$270 automáticamente en tu próximo pedido.
+                Activá el canje para sumar 1 Pizzeta Muzzarella 32 cm GRATIS ($0) a tu pedido.
               </p>
             </div>
           </div>
 
           <button
             onClick={() => {
-              setIsRewardRedeemActive(!isRewardRedeemActive);
+              const nextActive = !isRewardRedeemActive;
+              setIsRewardRedeemActive(nextActive);
               showToast(
-                !isRewardRedeemActive
-                  ? '✓ ¡Premio de Tarjeta activado! Se descontará -$270 en el total de tu pedido.'
+                nextActive
+                  ? '✓ ¡Premio activado! Se agregó 1 Pizzeta Muzzarella 32 cm GRATIS ($0) a tu pedido.'
                   : 'Premio desactivado para usar en otro pedido.'
               );
+              if (nextActive) {
+                if (onRedeemClick) {
+                  onRedeemClick();
+                } else {
+                  setIsUserDashboardOpen(false);
+                  setIsCartOpen(true);
+                }
+              }
             }}
             className={`w-full sm:w-auto px-5 py-3 rounded-xl text-xs sm:text-sm font-extrabold transition-all shadow-md active:scale-95 cursor-pointer whitespace-nowrap flex items-center justify-center gap-2 ${
               isRewardRedeemActive
@@ -470,12 +487,12 @@ export const LoyaltyCard: React.FC<LoyaltyCardProps> = ({ compact = false, onRed
             {isRewardRedeemActive ? (
               <>
                 <Check className="w-4 h-4 stroke-[3]" />
-                <span>Premio Activado (-$270)</span>
+                <span>Premio Activado (+1 Muzzarella Gratis)</span>
               </>
             ) : (
               <>
                 <Gift className="w-4 h-4" />
-                <span>Canjear en mi Pedido</span>
+                <span>Canjear (+1 Muzzarella Gratis)</span>
               </>
             )}
           </button>
