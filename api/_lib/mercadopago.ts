@@ -103,12 +103,14 @@ export async function createMercadoPagoPreference(
     }
 
     itemsSubtotal += unitPrice * quantity;
-    sanitizedItems.push({
-      title,
-      quantity,
-      unit_price: unitPrice,
-      currency_id: currency,
-    });
+    if (unitPrice > 0) {
+      sanitizedItems.push({
+        title,
+        quantity,
+        unit_price: unitPrice,
+        currency_id: currency,
+      });
+    }
   }
 
   const shippingFee = Number.isFinite(Number(data.shippingFee)) && Number(data.shippingFee) > 0
@@ -188,12 +190,19 @@ export async function createMercadoPagoPreference(
 
     const mpData = (await mpResponse.json().catch(() => ({}))) as Record<string, any>;
     if (!mpResponse.ok || !mpData?.init_point) {
+      const causeMsg =
+        Array.isArray(mpData?.cause) && mpData.cause[0]?.description
+          ? String(mpData.cause[0].description)
+          : '';
       return {
         status: 502,
         payload: {
           ok: false,
           configured: true,
-          error: mpData?.message || 'Mercado Pago rechazó la creación del cobro. Revisá tu Access Token.',
+          error:
+            causeMsg ||
+            mpData?.message ||
+            'Mercado Pago rechazó la creación del cobro. Revisá tu Access Token.',
         },
       };
     }

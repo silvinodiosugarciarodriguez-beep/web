@@ -1,4 +1,4 @@
-import { getMercadoPagoCurrency, getMercadoPagoToken } from '../_lib/mercadopago';
+import { getMercadoPagoCurrency, getMercadoPagoToken } from '../_lib/mercadopago.js';
 
 export default function handler(_req: any, res: any) {
   const token = getMercadoPagoToken();

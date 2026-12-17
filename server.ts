@@ -7,7 +7,7 @@ import {
   getMercadoPagoCurrency,
   getMercadoPagoToken,
   verifyMercadoPagoPayment,
-} from './api/_lib/mercadopago';
+} from './api/_lib/mercadopago.js';
 
 const PORT = Number(process.env.PORT) || 3000;
 

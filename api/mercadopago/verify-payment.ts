@@ -1,4 +1,4 @@
-import { verifyMercadoPagoPayment } from '../_lib/mercadopago';
+import { verifyMercadoPagoPayment } from '../_lib/mercadopago.js';
 
 export default async function handler(req: any, res: any) {
   if (req.method !== 'GET') {
