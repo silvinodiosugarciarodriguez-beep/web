@@ -166,7 +166,7 @@ export const CartDrawer: React.FC = () => {
                           </span>
                         )}
                       </div>
-                    ) : product.id.includes('arma-tu') ? (
+                    ) : product.supportsCustomFlavors !== false && product.id.includes('arma-tu') ? (
                       <div className="mt-0.5 text-[11px] text-stone-600 bg-stone-100 p-1 rounded font-medium">
                         <span>Base de muzzarella artesanal tradicional</span>
                       </div>

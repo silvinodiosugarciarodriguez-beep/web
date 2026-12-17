@@ -33,10 +33,10 @@ export const ProductDetailModal: React.FC = () => {
 
   const customConfig = getProductCustomization(selectedProduct);
 
-  // ONLY "Arma tu..." products allow customizing/selecting base flavors
-  const isArmaTu = Boolean(
-    selectedProduct.supportsCustomFlavors || selectedProduct.id.includes('arma-tu')
-  );
+  // ONLY products with custom flavors enabled allow selecting extra/base flavors
+  const isArmaTu =
+    selectedProduct.supportsCustomFlavors === true ||
+    (selectedProduct.supportsCustomFlavors !== false && selectedProduct.id.includes('arma-tu'));
 
   // Burgers allow selecting Sencilla, Doble, Triple, Cuadruple
   const isBurger = Boolean(selectedProduct.category === 'burgers' || selectedProduct.burgerTiers);

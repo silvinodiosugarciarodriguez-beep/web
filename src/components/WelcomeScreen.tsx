@@ -449,7 +449,7 @@ export const WelcomeScreen: React.FC = () => {
             <ShieldCheck className="w-4 h-4 text-amber-400 shrink-0" />
             <div>
               <div className="font-semibold text-white">Pago Seguro</div>
-              <div className="text-[10px] text-stone-400">Efectivo o tarjeta</div>
+              <div className="text-[10px] text-stone-400">Mercado Pago, efectivo o POS</div>
             </div>
           </div>
         </div>

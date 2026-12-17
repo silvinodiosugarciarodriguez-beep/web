@@ -29,6 +29,8 @@ import {
   Cloud,
   RefreshCw,
   Clock,
+  CreditCard,
+  ShieldCheck,
 } from 'lucide-react';
 import { useStore, evaluateStoreOpen, formatScheduleHoursText, extractTimeRangeFromText, StoreStatusMode } from '../context/StoreContext';
 import { Product, ProductCategory, OrderStatus } from '../types';
@@ -132,6 +134,9 @@ export const AdminPanel: React.FC = () => {
     addPizzaFlavor,
     deletePizzaFlavor,
     resetPizzaFlavorsToDefault,
+    mpApiConfigured,
+    mpApiMode,
+    mpCurrency,
   } = useStore();
 
   const [activeTab, setActiveTab] = useState<'productos' | 'textos' | 'logo' | 'pedidos' | 'fidelizacion'>('productos');
@@ -199,6 +204,9 @@ export const AdminPanel: React.FC = () => {
     storySeal1: storeSettings.storySeal1 ?? '',
     storySeal2: storeSettings.storySeal2 ?? '',
     storySeal3: storeSettings.storySeal3 ?? '',
+    mercadoPagoEnabled: storeSettings.mercadoPagoEnabled !== false,
+    mercadoPagoPaymentLink: storeSettings.mercadoPagoPaymentLink ?? '',
+    mercadoPagoAlias: storeSettings.mercadoPagoAlias ?? '',
   });
 
   useEffect(() => {
@@ -237,6 +245,9 @@ export const AdminPanel: React.FC = () => {
       storySeal1: storeSettings.storySeal1 ?? '',
       storySeal2: storeSettings.storySeal2 ?? '',
       storySeal3: storeSettings.storySeal3 ?? '',
+      mercadoPagoEnabled: storeSettings.mercadoPagoEnabled !== false,
+      mercadoPagoPaymentLink: storeSettings.mercadoPagoPaymentLink ?? '',
+      mercadoPagoAlias: storeSettings.mercadoPagoAlias ?? '',
     });
   }, [storeSettings]);
 
@@ -349,6 +360,7 @@ export const AdminPanel: React.FC = () => {
         name: productForm.name || editingProduct.name,
         price: Number(productForm.price) || editingProduct.price,
         category: (productForm.category as ProductCategory) || editingProduct.category,
+        supportsCustomFlavors: Boolean(productForm.supportsCustomFlavors),
       };
       updateProduct(updated);
       setEditingProduct(null);
@@ -356,6 +368,9 @@ export const AdminPanel: React.FC = () => {
   };
 
   const openEditModal = (p: Product) => {
+    const allowsCustomFlavors =
+      p.supportsCustomFlavors === true ||
+      (p.supportsCustomFlavors !== false && p.id.includes('arma-tu'));
     setEditingProduct(p);
     setIsCreatingProduct(false);
     setProductForm({
@@ -366,7 +381,7 @@ export const AdminPanel: React.FC = () => {
       category: p.category,
       image: p.image,
       unit: p.unit,
-      supportsCustomFlavors: Boolean(p.supportsCustomFlavors),
+      supportsCustomFlavors: allowsCustomFlavors,
     });
   };
 
@@ -880,6 +895,9 @@ export const AdminPanel: React.FC = () => {
                           {filteredProducts.map((p) => {
                             const isEditingPrice = quickPriceId === p.id;
                             const isAvailable = p.available !== false;
+                            const allowsCustomFlavors =
+                              p.supportsCustomFlavors === true ||
+                              (p.supportsCustomFlavors !== false && p.id.includes('arma-tu'));
                             return (
                               <tr key={p.id} className={`hover:bg-stone-900/40 transition-colors ${!isAvailable ? 'opacity-65' : ''}`}>
                                 <td className="py-2.5 px-4">
@@ -970,20 +988,39 @@ export const AdminPanel: React.FC = () => {
                                 </td>
 
                                 <td className="py-2.5 px-4 whitespace-nowrap">
-                                  {p.supportsCustomFlavors || p.id.includes('arma-tu') ? (
+                                  <div className="flex items-center gap-2">
                                     <button
                                       type="button"
-                                      onClick={() => setShowFlavorManager(true)}
-                                      className="text-amber-400 hover:text-amber-300 underline decoration-amber-500/50 text-[11px] font-medium cursor-pointer"
-                                      title="Abrir gestor de sabores disponibles"
+                                      onClick={() =>
+                                        updateProduct({
+                                          ...p,
+                                          supportsCustomFlavors: !allowsCustomFlavors,
+                                        })
+                                      }
+                                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                                        allowsCustomFlavors
+                                          ? 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/40 text-amber-300'
+                                          : 'bg-stone-900 hover:bg-stone-800 border-stone-700 text-stone-400'
+                                      }`}
+                                      title={
+                                        allowsCustomFlavors
+                                          ? 'Clic para deshabilitar elección de sabores extra (dejar receta fija)'
+                                          : 'Clic para habilitar elección de sabores extra en este producto'
+                                      }
                                     >
-                                      ✓ Editar sabores ({pizzaFlavors.length})
+                                      {allowsCustomFlavors ? '✓ Sabores a elección' : 'Receta fija'}
                                     </button>
-                                  ) : (
-                                    <span className="text-stone-500 text-[11px]">
-                                      Receta fija
-                                    </span>
-                                  )}
+                                    {allowsCustomFlavors && (
+                                      <button
+                                        type="button"
+                                        onClick={() => setShowFlavorManager(true)}
+                                        className="text-amber-400 hover:text-amber-300 underline decoration-amber-500/50 text-[11px] font-medium cursor-pointer"
+                                        title="Abrir gestor de sabores disponibles"
+                                      >
+                                        Lista ({pizzaFlavors.length})
+                                      </button>
+                                    )}
+                                  </div>
                                 </td>
 
                                 <td className="py-2.5 px-4 text-right whitespace-nowrap">
@@ -1316,6 +1353,83 @@ export const AdminPanel: React.FC = () => {
                           onChange={(e) => setTextsForm({ ...textsForm, shippingFee: Number(e.target.value) })}
                           className="w-full px-3 py-2 bg-stone-900 border border-stone-800 rounded-xl text-xs text-white font-mono focus:outline-none focus:border-amber-500"
                           required
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Cobros Online: Mercado Pago + Efectivo / POS */}
+                  <div className="bg-stone-950/60 border border-stone-800 rounded-xl p-5 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="text-sm font-bold text-amber-400 uppercase tracking-wider flex items-center gap-2">
+                        <CreditCard className="w-4 h-4" />
+                        <span>Cobros y Mercado Pago</span>
+                      </h3>
+                      <span
+                        className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${
+                          mpApiConfigured
+                            ? 'bg-emerald-950/70 border-emerald-500/40 text-emerald-300'
+                            : 'bg-amber-950/70 border-amber-500/40 text-amber-300'
+                        }`}
+                      >
+                        {mpApiConfigured
+                          ? `✓ API Conectada (${mpApiMode === 'sandbox' ? 'Prueba' : 'Producción'} · ${mpCurrency})`
+                          : '⚙️ Token automático pendiente'}
+                      </span>
+                    </div>
+
+                    <label className="flex items-center justify-between gap-3 p-3 rounded-xl bg-stone-900/70 border border-stone-800 cursor-pointer">
+                      <div>
+                        <div className="text-xs font-bold text-white">
+                          Mostrar opción &quot;Mercado Pago (Online)&quot; al cliente
+                        </div>
+                        <div className="text-[11px] text-stone-400">
+                          Siempre queda activa también la opción &quot;Pagar al recibir (Efectivo o POS)&quot;.
+                        </div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={textsForm.mercadoPagoEnabled}
+                        onChange={(e) => setTextsForm({ ...textsForm, mercadoPagoEnabled: e.target.checked })}
+                        className="w-4 h-4 rounded text-amber-500 focus:ring-amber-500"
+                      />
+                    </label>
+
+                    {!mpApiConfigured && (
+                      <div className="p-3 rounded-xl bg-sky-950/30 border border-sky-500/30 text-[11px] text-sky-200 space-y-1 leading-relaxed">
+                        <div className="font-bold text-sky-300 flex items-center gap-1.5">
+                          <ShieldCheck className="w-3.5 h-3.5" />
+                          <span>Cómo activar el cobro automático con monto exacto:</span>
+                        </div>
+                        <p>
+                          En tu cuenta de <strong>Mercado Pago → Tus integraciones → Credenciales</strong> copiá tu <strong>Access Token</strong> y agregalo en <strong>Vercel → Settings → Environment Variables</strong> con el nombre <code className="px-1 py-0.5 bg-stone-900 rounded text-amber-300">MERCADOPAGO_ACCESS_TOKEN</code> (y <code className="px-1 py-0.5 bg-stone-900 rounded text-amber-300">MERCADOPAGO_CURRENCY</code> = <code className="px-1 py-0.5 bg-stone-900 rounded text-amber-300">UYU</code>).
+                        </p>
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-semibold text-stone-300 mb-1">
+                          Link de Pago Mercado Pago (opcional / respaldo)
+                        </label>
+                        <input
+                          type="url"
+                          value={textsForm.mercadoPagoPaymentLink}
+                          onChange={(e) => setTextsForm({ ...textsForm, mercadoPagoPaymentLink: e.target.value })}
+                          placeholder="https://link.mercadopago.com.uy/..."
+                          className="w-full px-3 py-2 bg-stone-900 border border-stone-800 rounded-xl text-xs text-white focus:outline-none focus:border-amber-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-stone-300 mb-1">
+                          Alias / Celular Mercado Pago (opcional)
+                        </label>
+                        <input
+                          type="text"
+                          value={textsForm.mercadoPagoAlias}
+                          onChange={(e) => setTextsForm({ ...textsForm, mercadoPagoAlias: e.target.value })}
+                          placeholder="Ej: pizzeria.oz.uy"
+                          className="w-full px-3 py-2 bg-stone-900 border border-stone-800 rounded-xl text-xs text-white focus:outline-none focus:border-amber-500"
                         />
                       </div>
                     </div>
@@ -1817,6 +1931,34 @@ export const AdminPanel: React.FC = () => {
                             <div>
                               <strong>Modalidad:</strong> {o.deliveryMethod === 'delivery' ? `🛵 Delivery a ${o.deliveryAddress || ''} (${o.apartment || ''})` : `🏬 Retiro en Local`}
                             </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <strong>Pago:</strong>
+                              {o.paymentMethod === 'mercadopago' ? (
+                                <span
+                                  className={`px-2 py-0.5 rounded-md font-bold text-[11px] border ${
+                                    o.paymentStatus === 'paid'
+                                      ? 'bg-emerald-950/70 border-emerald-500/40 text-emerald-300'
+                                      : o.paymentStatus === 'failed'
+                                      ? 'bg-rose-950/70 border-rose-500/40 text-rose-300'
+                                      : 'bg-sky-950/70 border-sky-500/40 text-sky-300'
+                                  }`}
+                                >
+                                  {o.paymentStatus === 'paid'
+                                    ? `✅ Pagado Mercado Pago${o.mpPaymentId ? ` (#${o.mpPaymentId})` : ''}`
+                                    : o.paymentStatus === 'failed'
+                                    ? '❌ Pago MP cancelado/rechazado'
+                                    : '⏳ Mercado Pago pendiente'}
+                                </span>
+                              ) : o.paymentMethod === 'pos' || o.paymentMethod === 'card' ? (
+                                <span className="px-2 py-0.5 rounded-md bg-stone-800 border border-stone-700 text-amber-300 font-semibold text-[11px]">
+                                  💳 Tarjeta con POS al recibir
+                                </span>
+                              ) : (
+                                <span className="px-2 py-0.5 rounded-md bg-stone-800 border border-stone-700 text-stone-200 font-semibold text-[11px]">
+                                  💵 Efectivo al recibir{o.cashAmountToPayWith ? ` (con $${o.cashAmountToPayWith})` : ''}
+                                </span>
+                              )}
+                            </div>
                             <div>
                               <strong>Teléfono:</strong> {o.customerPhone}
                             </div>
@@ -2290,6 +2432,26 @@ export const AdminPanel: React.FC = () => {
                     placeholder="Detalle de ingredientes..."
                   />
                 </div>
+
+                {/* Toggle de Elección de Sabores Extra */}
+                <label className="flex items-start gap-3 p-3.5 rounded-xl bg-stone-950 border border-stone-800 hover:border-amber-500/40 cursor-pointer transition-colors">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(productForm.supportsCustomFlavors)}
+                    onChange={(e) =>
+                      setProductForm({ ...productForm, supportsCustomFlavors: e.target.checked })
+                    }
+                    className="mt-0.5 w-4 h-4 accent-amber-500 rounded cursor-pointer shrink-0"
+                  />
+                  <div className="text-xs leading-snug">
+                    <span className="font-bold text-white block">
+                      Permitir al cliente elegir sabores extra
+                    </span>
+                    <span className="text-stone-400 text-[11px] block mt-0.5">
+                      Desmarcalo para productos o promos de receta fija (oculta el selector de gustos y sabores adicionales).
+                    </span>
+                  </div>
+                </label>
 
                 {/* MÓDULO INTELIGENTE DE FOTO DEL PRODUCTO */}
                 <div className="bg-stone-950/80 border border-stone-800 p-4 rounded-xl space-y-3.5">

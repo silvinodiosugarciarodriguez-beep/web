@@ -87,7 +87,8 @@ export interface User {
 }
 
 export type DeliveryMethod = 'delivery' | 'pickup';
-export type PaymentMethod = 'cash' | 'card';
+export type PaymentMethod = 'cash' | 'pos' | 'card' | 'mercadopago';
+export type OrderPaymentStatus = 'paid' | 'pending' | 'pay_on_delivery' | 'failed';
 export type OrderStatus = 'recibido' | 'preparando' | 'en_camino' | 'listo_retiro' | 'entregado';
 
 export interface OrderItem {
@@ -115,6 +116,10 @@ export interface Order {
   apartment?: string;
   deliveryCity?: string;
   paymentMethod: PaymentMethod;
+  paymentStatus?: OrderPaymentStatus;
+  mpPreferenceId?: string;
+  mpPaymentId?: string;
+  mpStatusDetail?: string;
   cashAmountToPayWith?: number;
   cardLast4?: string;
   cardHolder?: string;

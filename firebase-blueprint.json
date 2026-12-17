@@ -42,6 +42,10 @@
         "apartment": { "type": "string" },
         "deliveryCity": { "type": "string" },
         "paymentMethod": { "type": "string" },
+        "paymentStatus": { "type": "string" },
+        "mpPreferenceId": { "type": "string" },
+        "mpPaymentId": { "type": "string" },
+        "mpStatusDetail": { "type": "string" },
         "cashAmountToPayWith": { "type": "number" },
         "items": { "type": "array" },
         "subtotal": { "type": "number" },
@@ -94,7 +98,10 @@
         "storySeal1": { "type": "string" },
         "storySeal2": { "type": "string" },
         "storySeal3": { "type": "string" },
-        "customFlavors": { "type": "array" }
+        "customFlavors": { "type": "array" },
+        "mercadoPagoEnabled": { "type": "boolean" },
+        "mercadoPagoPaymentLink": { "type": "string" },
+        "mercadoPagoAlias": { "type": "string" }
       },
       "required": ["storeName", "whatsappNumber", "shippingFee", "freeShippingThreshold"]
     },

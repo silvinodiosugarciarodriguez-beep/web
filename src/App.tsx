@@ -48,6 +48,7 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryS
 
   handleResetCacheAndReload = () => {
     try {
+      localStorage.removeItem('pizzeria_oz_product_overrides_v9');
       localStorage.removeItem('pizzeria_oz_products_v8');
       localStorage.removeItem('pizzeria_oz_cart');
       localStorage.removeItem('pizzeria_oz_orders');

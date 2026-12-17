@@ -368,8 +368,17 @@ export const UserDashboard: React.FC = () => {
                           </div>
 
                           <div className="text-stone-500">
-                            Pago: <strong>{order.paymentMethod === 'cash' ? 'Efectivo' : 'Tarjeta'}</strong>
-                            {order.cashAmountToPayWith && ` (Abona con $${order.cashAmountToPayWith})`}
+                            Pago:{' '}
+                            <strong>
+                              {order.paymentMethod === 'mercadopago'
+                                ? order.paymentStatus === 'paid'
+                                  ? `Mercado Pago (✅ Pagado${order.mpPaymentId ? ` #${order.mpPaymentId}` : ''})`
+                                  : 'Mercado Pago (⏳ Pendiente)'
+                                : order.paymentMethod === 'pos' || order.paymentMethod === 'card'
+                                ? 'Tarjeta con POS al recibir'
+                                : 'Efectivo al recibir'}
+                            </strong>
+                            {order.paymentMethod === 'cash' && order.cashAmountToPayWith && ` (Abona con $${order.cashAmountToPayWith})`}
                           </div>
 
                           {order.customerNotes && (
@@ -703,7 +712,15 @@ export const UserDashboard: React.FC = () => {
                 )}
                 <div className="flex justify-between">
                   <span className="text-stone-500">Pago:</span>
-                  <span>{selectedOrderReceipt.paymentMethod === 'cash' ? 'Efectivo' : 'Tarjeta'}</span>
+                  <span className="font-medium">
+                    {selectedOrderReceipt.paymentMethod === 'mercadopago'
+                      ? selectedOrderReceipt.paymentStatus === 'paid'
+                        ? 'Mercado Pago (Pagado)'
+                        : 'Mercado Pago (Pendiente)'
+                      : selectedOrderReceipt.paymentMethod === 'pos' || selectedOrderReceipt.paymentMethod === 'card'
+                      ? 'Tarjeta con POS al recibir'
+                      : 'Efectivo al recibir'}
+                  </span>
                 </div>
 
                 <div className="pt-2 border-t border-stone-200">

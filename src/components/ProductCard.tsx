@@ -13,6 +13,9 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
   const [isAddedRecently, setIsAddedRecently] = useState(false);
 
   const isSoldOut = product.available === false;
+  const allowsCustomFlavors =
+    product.supportsCustomFlavors === true ||
+    (product.supportsCustomFlavors !== false && product.id.includes('arma-tu'));
 
   const handleQuickAdd = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -25,7 +28,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
       showToast('⚠️ Nadie puede pedir sin estar registrado. Creá tu cuenta gratis con Cédula.');
       return;
     }
-    if (product.supportsCustomFlavors) {
+    if (allowsCustomFlavors) {
       setSelectedProduct(product);
       return;
     }
@@ -96,12 +99,12 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
             <span>{product.discountBadge || 'PROMO ACTIVA'}</span>
           </div>
         ) : null}
-        {product.id.includes('arma-tu') ? (
+        {allowsCustomFlavors && product.id.includes('arma-tu') ? (
           <div className="absolute top-3 left-3 bg-amber-500 text-stone-950 text-[11px] font-bold px-2.5 py-1 rounded-md shadow-xs flex items-center gap-1">
             <Sparkles className="w-3 h-3 fill-stone-950" />
             <span>2 Sabores Gratis (Muzza base)</span>
           </div>
-        ) : product.supportsCustomFlavors ? (
+        ) : allowsCustomFlavors ? (
           <div className="absolute top-3 left-3 bg-stone-900/90 backdrop-blur-xs text-amber-300 text-[11px] font-semibold px-2.5 py-1 rounded-md shadow-2xs">
             Hasta 2 sabores gratis
           </div>
@@ -115,7 +118,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
         <div className="absolute inset-0 bg-stone-900/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2 pointer-events-none">
           <span className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white/95 text-stone-900 text-xs font-semibold rounded-lg shadow-sm">
             <Eye className="w-3.5 h-3.5" />
-            {product.supportsCustomFlavors ? 'Elegir Sabores' : 'Ver Detalle'}
+            {allowsCustomFlavors ? 'Elegir Sabores' : 'Ver Detalle'}
           </span>
         </div>
       </div>
@@ -168,7 +171,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
                 ? 'bg-rose-100 text-rose-700 border border-rose-200 cursor-not-allowed'
                 : isAddedRecently
                 ? 'bg-emerald-600 text-white'
-                : product.supportsCustomFlavors
+                : allowsCustomFlavors
                 ? 'bg-amber-500 hover:bg-amber-400 text-stone-950 font-bold'
                 : 'bg-stone-900 hover:bg-stone-800 text-white'
             }`}
@@ -180,12 +183,12 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
                 <Check className="w-3.5 h-3.5" />
                 <span>Agregado</span>
               </>
-            ) : product.id.includes('arma-tu') ? (
+            ) : allowsCustomFlavors && product.id.includes('arma-tu') ? (
               <>
                 <Sparkles className="w-3.5 h-3.5" />
                 <span>Armar Pizza</span>
               </>
-            ) : product.supportsCustomFlavors ? (
+            ) : allowsCustomFlavors ? (
               <>
                 <Sparkles className="w-3.5 h-3.5" />
                 <span>Sabores</span>

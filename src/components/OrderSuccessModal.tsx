@@ -68,13 +68,17 @@ export const OrderSuccessModal: React.FC = () => {
           </div>
 
           <span className="text-xs font-semibold text-emerald-800 uppercase tracking-wider">
-            ¡Pedido Registrado con Éxito!
+            {lastPlacedOrder.paymentMethod === 'mercadopago' && lastPlacedOrder.paymentStatus === 'paid'
+              ? '¡Pago Aprobado y Pedido Registrado!'
+              : '¡Pedido Registrado con Éxito!'}
           </span>
           <h2 className="text-xl sm:text-2xl font-serif font-bold text-stone-900 mt-1">
             Pedido #{lastPlacedOrder.id}
           </h2>
           <p className="mt-1.5 text-xs sm:text-sm text-stone-600 max-w-md mx-auto">
-            Hemos guardado tu pedido en tu panel personalizado. Ahora solo resta enviarlo a la tienda por WhatsApp para comenzar la preparación.
+            {lastPlacedOrder.paymentMethod === 'mercadopago' && lastPlacedOrder.paymentStatus === 'paid'
+              ? 'Tu pago con Mercado Pago fue confirmado. Ahora tocá el botón de abajo para enviarnos tu pedido confirmado por WhatsApp.'
+              : 'Hemos guardado tu pedido en tu panel personalizado. Ahora solo resta enviarlo a la tienda por WhatsApp para comenzar la preparación.'}
           </p>
         </div>
 
@@ -116,10 +120,16 @@ export const OrderSuccessModal: React.FC = () => {
               </span>
             </div>
 
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <span className="text-stone-500">Forma de Pago:</span>
-              <span className="font-medium text-stone-900">
-                {lastPlacedOrder.paymentMethod === 'cash' ? '💵 Efectivo' : '💳 Tarjeta'}
+              <span className="font-medium text-stone-900 text-right">
+                {lastPlacedOrder.paymentMethod === 'mercadopago'
+                  ? lastPlacedOrder.paymentStatus === 'paid'
+                    ? `💳 Mercado Pago · ✅ Pagado${lastPlacedOrder.mpPaymentId ? ` (#${lastPlacedOrder.mpPaymentId})` : ''}`
+                    : '💳 Mercado Pago · ⏳ Pendiente'
+                  : lastPlacedOrder.paymentMethod === 'pos' || lastPlacedOrder.paymentMethod === 'card'
+                  ? '💳 Tarjeta con POS al recibir'
+                  : `💵 Efectivo al recibir${lastPlacedOrder.cashAmountToPayWith ? ` (con $${lastPlacedOrder.cashAmountToPayWith.toLocaleString('es-AR')})` : ''}`}
               </span>
             </div>
 

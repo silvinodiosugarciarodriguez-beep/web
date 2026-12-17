@@ -40,7 +40,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     origin: 'Pizzería OZ',
     stock: 99,
     featured: true,
-    supportsCustomFlavors: true,
+    supportsCustomFlavors: false,
     notes: '🔥 Promo Activa · Ahorro de 90'
   },
   {
@@ -89,7 +89,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     origin: 'Pizzería OZ',
     stock: 99,
     featured: true,
-    supportsCustomFlavors: true,
+    supportsCustomFlavors: false,
     notes: '🔥 Promo Activa · Para 2 personas'
   },
   {
@@ -106,7 +106,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     origin: 'Pizzería OZ',
     stock: 99,
     featured: true,
-    supportsCustomFlavors: true,
+    supportsCustomFlavors: false,
     notes: '🍺 Amigos & Previa · Ahorrás 40'
   },
   {

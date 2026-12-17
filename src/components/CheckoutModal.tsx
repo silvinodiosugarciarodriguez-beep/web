@@ -15,9 +15,21 @@ import {
   FileText,
   UserPlus,
   Gift,
+  ExternalLink,
+  Loader2,
+  CheckCircle2,
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { DeliveryMethod, PaymentMethod } from '../types';
+
+function isSafeHttpUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url.trim());
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
 
 export const CheckoutModal: React.FC = () => {
   const {
@@ -27,6 +39,12 @@ export const CheckoutModal: React.FC = () => {
     isStoreCurrentlyOpen,
     user,
     createOrder,
+    startMercadoPagoCheckout,
+    verifyAndFinalizeMercadoPagoOrder,
+    mpApiConfigured,
+    mpApiMode,
+    mpPaymentFeedback,
+    setMpPaymentFeedback,
     updateProfile,
     isCheckoutModalOpen,
     setIsCheckoutModalOpen,
@@ -37,7 +55,8 @@ export const CheckoutModal: React.FC = () => {
   } = useStore();
 
   const [deliveryMethod, setDeliveryMethod] = useState<DeliveryMethod>('delivery');
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
+  const [paymentGroup, setPaymentGroup] = useState<'mercadopago' | 'on_delivery'>('on_delivery');
+  const [onDeliverySubMethod, setOnDeliverySubMethod] = useState<'cash' | 'pos'>('cash');
 
   // Customer Details Form (uses Cédula)
   const [customerName, setCustomerName] = useState('');
@@ -55,11 +74,10 @@ export const CheckoutModal: React.FC = () => {
   const [cashBillAmount, setCashBillAmount] = useState<string>('');
   const [needsChange, setNeedsChange] = useState<boolean>(false);
 
-  // Card payment simulated fields
-  const [cardNumber, setCardNumber] = useState('');
-  const [cardHolder, setCardHolder] = useState('');
-  const [cardExpiry, setCardExpiry] = useState('');
-  const [cardCvv, setCardCvv] = useState('');
+  // Embedded iframe fallback state for Mercado Pago Checkout Pro
+  const [mpCheckoutUrl, setMpCheckoutUrl] = useState<string | null>(null);
+  const [mpPendingOrderId, setMpPendingOrderId] = useState<string | null>(null);
+  const [isVerifyingMp, setIsVerifyingMp] = useState(false);
 
   // Error state
   const [formError, setFormError] = useState<string | null>(null);
@@ -87,6 +105,18 @@ export const CheckoutModal: React.FC = () => {
       }
     }
   }, [user, isCheckoutModalOpen]);
+
+  useEffect(() => {
+    if (!storeSettings.mercadoPagoEnabled && paymentGroup === 'mercadopago') {
+      setPaymentGroup('on_delivery');
+    }
+  }, [storeSettings.mercadoPagoEnabled, paymentGroup]);
+
+  useEffect(() => {
+    if (mpPaymentFeedback) {
+      setFormError(mpPaymentFeedback);
+    }
+  }, [mpPaymentFeedback]);
 
   if (!isCheckoutModalOpen) return null;
 
@@ -152,17 +182,23 @@ export const CheckoutModal: React.FC = () => {
   const cashChange = parsedCash > finalTotal ? parsedCash - finalTotal : 0;
 
   const isStoreClosed = !isStoreCurrentlyOpen;
+  const safeManualMpLink = isSafeHttpUrl(storeSettings.mercadoPagoPaymentLink || '')
+    ? storeSettings.mercadoPagoPaymentLink.trim()
+    : '';
+  const hasAnyMercadoPagoOption = Boolean(storeSettings.mercadoPagoEnabled && (mpApiConfigured || safeManualMpLink));
+  const resolvedPaymentMethod: PaymentMethod =
+    paymentGroup === 'mercadopago' ? 'mercadopago' : onDeliverySubMethod;
 
-  const handleSubmitOrder = (e: React.FormEvent) => {
+  const handleSubmitOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
+    setMpPaymentFeedback(null);
 
     if (isStoreClosed) {
       setFormError(storeSettings.closedMessage || 'El local está cerrado momentáneamente.');
       return;
     }
 
-    // Basic Validations
     if (!customerName.trim()) {
       setFormError('Por favor ingresá tu nombre completo.');
       return;
@@ -183,15 +219,10 @@ export const CheckoutModal: React.FC = () => {
       setFormError('Por favor ingresá el barrio o zona de entrega.');
       return;
     }
-    if (paymentMethod === 'card') {
-      if (cardNumber.replace(/\s/g, '').length < 13) {
-        setFormError('Por favor ingresá un número de tarjeta válido (16 dígitos).');
-        return;
-      }
-      if (!cardHolder.trim()) {
-        setFormError('Por favor ingresá el nombre impreso en la tarjeta.');
-        return;
-      }
+
+    if (resolvedPaymentMethod === 'mercadopago' && !hasAnyMercadoPagoOption) {
+      setFormError('Mercado Pago aún no está activado por el local. Elegí "Pagar al recibir (Efectivo o POS)" para confirmar ahora.');
+      return;
     }
 
     setIsSubmitting(true);
@@ -218,7 +249,7 @@ export const CheckoutModal: React.FC = () => {
         updateProfile(profileUpdates);
       }
 
-      const order = createOrder({
+      const orderPayload = {
         customerName: customerName.trim(),
         customerCedula: customerCedula.trim(),
         customerPhone: customerPhone.trim(),
@@ -227,20 +258,55 @@ export const CheckoutModal: React.FC = () => {
         deliveryAddress: isDelivery ? deliveryAddress.trim() : undefined,
         apartment: isDelivery ? apartment.trim() : undefined,
         deliveryCity: isDelivery ? deliveryCity.trim() || 'Melo' : undefined,
-        paymentMethod,
-        cashAmountToPayWith: paymentMethod === 'cash' && needsChange ? parsedCash : undefined,
-        cardLast4: paymentMethod === 'card' ? cardNumber.slice(-4) || '8842' : undefined,
-        cardHolder: paymentMethod === 'card' ? cardHolder : undefined,
+        paymentMethod: resolvedPaymentMethod,
+        cashAmountToPayWith: resolvedPaymentMethod === 'cash' && needsChange ? parsedCash : undefined,
         customerNotes: customerNotes.trim(),
-      });
+      };
 
-      // Automatically dispatch to WhatsApp
+      if (resolvedPaymentMethod === 'mercadopago') {
+        if (mpApiConfigured) {
+          const mpRes = await startMercadoPagoCheckout(orderPayload);
+          if (!mpRes.ok || !mpRes.initPoint) {
+            setFormError(mpRes.error || 'No se pudo iniciar el pago con Mercado Pago.');
+            return;
+          }
+
+          let inIframe = false;
+          try {
+            inIframe = window.self !== window.top;
+          } catch {
+            inIframe = true;
+          }
+
+          if (inIframe) {
+            // In iframe preview, Mercado Pago blocks framing; let the user open MP in a new tab and verify payment here.
+            setMpCheckoutUrl(mpRes.initPoint);
+            setMpPendingOrderId(mpRes.orderId || null);
+            return;
+          }
+
+          window.location.assign(mpRes.initPoint);
+          return;
+        }
+
+        // Fallback: owner configured manual Mercado Pago link without server API token
+        const order = createOrder(orderPayload);
+        const waUrl = getWhatsAppUrl(order);
+        const win = window.open(waUrl, '_blank');
+        if (!win) {
+          console.log('Popup blocked; backup direct link provided on success modal.');
+        }
+        return;
+      }
+
+      // Pay on delivery (Cash or POS)
+      const order = createOrder(orderPayload);
       const waUrl = getWhatsAppUrl(order);
       const win = window.open(waUrl, '_blank');
       if (!win) {
         console.log('Popup blocked; backup direct link provided on success modal.');
       }
-    } catch (err: any) {
+    } catch {
       setFormError('Ocurrió un error al procesar el pedido. Por favor intenta nuevamente.');
     } finally {
       setIsSubmitting(false);
@@ -266,12 +332,15 @@ export const CheckoutModal: React.FC = () => {
                 Confirmar y Finalizar Pedido · Pizzería OZ
               </h2>
               <p className="text-xs text-stone-500 mt-0.5">
-                Revisá tus datos, método de pago y confirmá el envío por WhatsApp
+                Elegí si pagás online con Mercado Pago o al recibir (Efectivo / POS)
               </p>
             </div>
           </div>
           <button
-            onClick={() => setIsCheckoutModalOpen(false)}
+            onClick={() => {
+              setMpPaymentFeedback(null);
+              setIsCheckoutModalOpen(false);
+            }}
             className="p-1.5 text-stone-400 hover:text-stone-800 rounded-lg hover:bg-stone-200/50"
             aria-label="Cerrar modal"
           >
@@ -356,7 +425,7 @@ export const CheckoutModal: React.FC = () => {
                     required
                     value={customerPhone}
                     onChange={(e) => setCustomerPhone(e.target.value)}
-                    placeholder="+54 9 11 2345-6789"
+                    placeholder="099 123 456"
                     className="w-full pl-9 pr-3 py-2 text-sm bg-white border border-stone-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500"
                   />
                 </div>
@@ -385,7 +454,6 @@ export const CheckoutModal: React.FC = () => {
             </h3>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              
               {/* Option A: Delivery a Domicilio */}
               <label
                 onClick={() => setDeliveryMethod('delivery')}
@@ -413,13 +481,13 @@ export const CheckoutModal: React.FC = () => {
                     className="mt-1 text-stone-900 focus:ring-stone-900"
                   />
                 </div>
-                
+
                 <div className="mt-3 text-xs font-semibold">
                   {cartSubtotal >= storeSettings.freeShippingThreshold ? (
-                    <span className="text-emerald-700 font-bold">¡Envío Gratis! (Superó los $250)</span>
+                    <span className="text-emerald-700 font-bold">¡Envío Gratis! (Superó los ${storeSettings.freeShippingThreshold})</span>
                   ) : (
                     <span className="text-stone-700 font-mono">
-                      Costo: ${storeSettings.shippingFee.toLocaleString('es-AR')} (Gratis superando $250)
+                      Costo: ${storeSettings.shippingFee.toLocaleString('es-AR')} (Gratis superando ${storeSettings.freeShippingThreshold})
                     </span>
                   )}
                 </div>
@@ -452,12 +520,11 @@ export const CheckoutModal: React.FC = () => {
                     className="mt-1 text-stone-900 focus:ring-stone-900"
                   />
                 </div>
-                
+
                 <div className="mt-3 text-xs font-semibold text-emerald-700">
                   Sin costo de envío ($0)
                 </div>
               </label>
-
             </div>
 
             {/* Delivery address sub-form if Delivery is selected */}
@@ -474,7 +541,7 @@ export const CheckoutModal: React.FC = () => {
                       required
                       value={deliveryAddress}
                       onChange={(e) => setDeliveryAddress(e.target.value)}
-                      placeholder="Ej: Calle San Martín 840"
+                      placeholder="Ej: Aparicio Saravia 840"
                       className="w-full pl-9 pr-3 py-2 text-sm bg-white border border-stone-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500"
                     />
                   </div>
@@ -483,7 +550,7 @@ export const CheckoutModal: React.FC = () => {
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-medium text-stone-700 mb-1">
-                      Piso / Depto / Timbre (Opcional)
+                      Piso / Depto / Esquina (Opcional)
                     </label>
                     <input
                       type="text"
@@ -524,172 +591,268 @@ export const CheckoutModal: React.FC = () => {
             )}
           </div>
 
-          {/* Section 3: Payment Method (Cash vs Card) */}
+          {/* Section 3: Payment Method (Mercado Pago vs Pay on Delivery: Cash or POS) */}
           <div className="pt-4 border-t border-stone-200">
             <h3 className="text-sm font-semibold text-stone-900 flex items-center gap-2 mb-3">
               <CreditCard className="w-4 h-4 text-stone-600" />
               3. Forma de Pago
             </h3>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              
-              {/* Payment A: Efectivo */}
+            <div className={`grid grid-cols-1 ${storeSettings.mercadoPagoEnabled ? 'sm:grid-cols-2' : ''} gap-3`}>
+              {/* Option 1: Pagar con Mercado Pago */}
+              {storeSettings.mercadoPagoEnabled && (
+                <label
+                  onClick={() => {
+                    setPaymentGroup('mercadopago');
+                    setFormError(null);
+                  }}
+                  className={`p-4 rounded-xl border-2 cursor-pointer flex flex-col justify-between transition-all ${
+                    paymentGroup === 'mercadopago'
+                      ? 'border-sky-600 bg-sky-50/70 shadow-2xs'
+                      : 'border-stone-200 hover:border-stone-300 bg-white'
+                  }`}
+                >
+                  <div className="flex items-start justify-between">
+                    <div className="flex items-center gap-2.5">
+                      <div className={`p-2 rounded-lg ${paymentGroup === 'mercadopago' ? 'bg-sky-600 text-white' : 'bg-sky-100 text-sky-700'}`}>
+                        <ShieldCheck className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <div className="text-sm font-bold text-stone-900">Mercado Pago (Online)</div>
+                        <div className="text-xs text-stone-500">Tarjeta o saldo en tu cuenta</div>
+                      </div>
+                    </div>
+                    <input
+                      type="radio"
+                      name="paymentGroup"
+                      checked={paymentGroup === 'mercadopago'}
+                      onChange={() => setPaymentGroup('mercadopago')}
+                      className="mt-1 text-sky-600 focus:ring-sky-600"
+                    />
+                  </div>
+                  <div className="mt-2.5 flex items-center justify-between text-[11px] text-stone-600">
+                    <span>Visa, Master, OCA, Cabal o débito</span>
+                    {mpApiConfigured && (
+                      <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-semibold">
+                        Al instante
+                      </span>
+                    )}
+                  </div>
+                </label>
+              )}
+
+              {/* Option 2: Pagar al recibir (Efectivo o POS) */}
               <label
-                onClick={() => setPaymentMethod('cash')}
+                onClick={() => {
+                  setPaymentGroup('on_delivery');
+                  setMpCheckoutUrl(null);
+                  setFormError(null);
+                }}
                 className={`p-4 rounded-xl border-2 cursor-pointer flex flex-col justify-between transition-all ${
-                  paymentMethod === 'cash'
+                  paymentGroup === 'on_delivery'
                     ? 'border-stone-900 bg-stone-50/80 shadow-2xs'
                     : 'border-stone-200 hover:border-stone-300 bg-white'
                 }`}
               >
                 <div className="flex items-start justify-between">
                   <div className="flex items-center gap-2.5">
-                    <div className={`p-2 rounded-lg ${paymentMethod === 'cash' ? 'bg-stone-900 text-white' : 'bg-stone-100 text-stone-600'}`}>
+                    <div className={`p-2 rounded-lg ${paymentGroup === 'on_delivery' ? 'bg-stone-900 text-white' : 'bg-stone-100 text-stone-600'}`}>
                       <Banknote className="w-4 h-4" />
                     </div>
                     <div>
-                      <div className="text-sm font-bold text-stone-900">Efectivo</div>
+                      <div className="text-sm font-bold text-stone-900">Pagar al recibir</div>
                       <div className="text-xs text-stone-500">
-                        {isDelivery ? 'Al recibir el delivery' : 'En el mostrador'}
+                        {isDelivery ? 'Al recibir el delivery' : 'Al retirar en el mostrador'}
                       </div>
                     </div>
                   </div>
                   <input
                     type="radio"
-                    name="paymentMethod"
-                    checked={paymentMethod === 'cash'}
-                    onChange={() => setPaymentMethod('cash')}
+                    name="paymentGroup"
+                    checked={paymentGroup === 'on_delivery'}
+                    onChange={() => setPaymentGroup('on_delivery')}
                     className="mt-1 text-stone-900 focus:ring-stone-900"
                   />
                 </div>
-                <div className="mt-2 text-[11px] text-stone-500">
-                  Podés especificar si necesitás vuelto
+                <div className="mt-2.5 text-[11px] text-stone-600">
+                  Elegí abajo entre <strong>Efectivo</strong> o <strong>Tarjeta con POS</strong>
                 </div>
               </label>
-
-              {/* Payment B: Tarjeta */}
-              <label
-                onClick={() => setPaymentMethod('card')}
-                className={`p-4 rounded-xl border-2 cursor-pointer flex flex-col justify-between transition-all ${
-                  paymentMethod === 'card'
-                    ? 'border-stone-900 bg-stone-50/80 shadow-2xs'
-                    : 'border-stone-200 hover:border-stone-300 bg-white'
-                }`}
-              >
-                <div className="flex items-start justify-between">
-                  <div className="flex items-center gap-2.5">
-                    <div className={`p-2 rounded-lg ${paymentMethod === 'card' ? 'bg-stone-900 text-white' : 'bg-stone-100 text-stone-600'}`}>
-                      <CreditCard className="w-4 h-4" />
-                    </div>
-                    <div>
-                      <div className="text-sm font-bold text-stone-900">Tarjeta Débito / Crédito</div>
-                      <div className="text-xs text-stone-500">Cobro con posnet o pasarela</div>
-                    </div>
-                  </div>
-                  <input
-                    type="radio"
-                    name="paymentMethod"
-                    checked={paymentMethod === 'card'}
-                    onChange={() => setPaymentMethod('card')}
-                    className="mt-1 text-stone-900 focus:ring-stone-900"
-                  />
-                </div>
-                <div className="mt-2 text-[11px] text-stone-500">
-                  Visa, Master, Oca, Cabal o Posnet
-                </div>
-              </label>
-
             </div>
 
-            {/* Cash details (change calculation) */}
-            {paymentMethod === 'cash' && (
+            {/* Sub-panel when "Pagar al recibir" is chosen */}
+            {paymentGroup === 'on_delivery' && (
               <div className="mt-4 p-4 bg-stone-50 rounded-xl border border-stone-200 space-y-3">
-                <label className="flex items-center gap-2 text-xs font-medium text-stone-800 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={needsChange}
-                    onChange={(e) => setNeedsChange(e.target.checked)}
-                    className="rounded text-stone-900 focus:ring-stone-900"
-                  />
-                  <span>¿Necesitás vuelto? Indicá con cuánto vas a pagar:</span>
-                </label>
+                <div className="text-xs font-semibold text-stone-800">
+                  ¿Cómo vas a abonar al recibir tu pedido?
+                </div>
 
-                {needsChange && (
-                  <div className="flex items-center gap-3">
-                    <div className="relative flex-1">
-                      <span className="text-xs font-semibold text-stone-400 absolute left-3 top-1/2 -translate-y-1/2">$</span>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setOnDeliverySubMethod('cash')}
+                    className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                      onDeliverySubMethod === 'cash'
+                        ? 'bg-stone-900 text-white border-stone-900 shadow-xs'
+                        : 'bg-white text-stone-700 border-stone-300 hover:border-stone-400'
+                    }`}
+                  >
+                    <Banknote className="w-4 h-4" />
+                    <span>Efectivo</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setOnDeliverySubMethod('pos')}
+                    className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                      onDeliverySubMethod === 'pos'
+                        ? 'bg-stone-900 text-white border-stone-900 shadow-xs'
+                        : 'bg-white text-stone-700 border-stone-300 hover:border-stone-400'
+                    }`}
+                  >
+                    <CreditCard className="w-4 h-4" />
+                    <span>Tarjeta con POS</span>
+                  </button>
+                </div>
+
+                {onDeliverySubMethod === 'cash' ? (
+                  <div className="pt-1 space-y-2.5">
+                    <label className="flex items-center gap-2 text-xs font-medium text-stone-800 cursor-pointer">
                       <input
-                        type="number"
-                        min={finalTotal}
-                        step="50"
-                        value={cashBillAmount}
-                        onChange={(e) => setCashBillAmount(e.target.value)}
-                        placeholder={`Ej: ${Math.ceil(finalTotal / 500) * 500 + 500}`}
-                        className="w-full pl-8 pr-3 py-2 text-sm bg-white border border-stone-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500 font-mono tabular-nums"
+                        type="checkbox"
+                        checked={needsChange}
+                        onChange={(e) => setNeedsChange(e.target.checked)}
+                        className="rounded text-stone-900 focus:ring-stone-900"
                       />
-                    </div>
-                    {cashChange > 0 && (
-                      <div className="text-xs text-stone-700 bg-white px-3 py-2 border border-stone-200 rounded-lg font-mono">
-                        Vuelto: <strong className="text-emerald-700">${cashChange.toLocaleString('es-AR')}</strong>
+                      <span>¿Necesitás vuelto? Indicá con cuánto vas a pagar:</span>
+                    </label>
+
+                    {needsChange && (
+                      <div className="flex items-center gap-3">
+                        <div className="relative flex-1">
+                          <span className="text-xs font-semibold text-stone-400 absolute left-3 top-1/2 -translate-y-1/2">$</span>
+                          <input
+                            type="number"
+                            min={finalTotal}
+                            step="50"
+                            value={cashBillAmount}
+                            onChange={(e) => setCashBillAmount(e.target.value)}
+                            placeholder={`Ej: ${Math.ceil(finalTotal / 500) * 500 + 500}`}
+                            className="w-full pl-8 pr-3 py-2 text-sm bg-white border border-stone-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500 font-mono tabular-nums"
+                          />
+                        </div>
+                        {cashChange > 0 && (
+                          <div className="text-xs text-stone-700 bg-white px-3 py-2 border border-stone-200 rounded-lg font-mono">
+                            Vuelto: <strong className="text-emerald-700">${cashChange.toLocaleString('es-AR')}</strong>
+                          </div>
+                        )}
                       </div>
                     )}
+                  </div>
+                ) : (
+                  <div className="p-3 bg-white border border-stone-200 rounded-lg text-xs text-stone-600 flex items-start gap-2">
+                    <CreditCard className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                    <span>
+                      {isDelivery
+                        ? 'El repartidor llevará el POS inalámbrico para cobrarte con débito o crédito en la puerta (Visa, Master, OCA, Cabal). No necesitás ingresar números de tarjeta aquí.'
+                        : 'Abonás con tarjeta de débito o crédito directamente en el POS del mostrador al retirar.'}
+                    </span>
                   </div>
                 )}
               </div>
             )}
 
-            {/* Card details (simulated secure checkout) */}
-            {paymentMethod === 'card' && (
-              <div className="mt-4 p-4 bg-stone-50 rounded-xl border border-stone-200 space-y-3">
-                <div className="flex items-center justify-between text-xs text-stone-600 mb-1">
-                  <span className="font-semibold text-stone-800">Detalles de la Tarjeta</span>
-                  <div className="flex items-center gap-1 text-[11px] text-emerald-700">
-                    <ShieldCheck className="w-3.5 h-3.5" />
-                    <span>Transacción Segura 256-bit</span>
-                  </div>
+            {/* Sub-panel when "Mercado Pago" is chosen */}
+            {paymentGroup === 'mercadopago' && storeSettings.mercadoPagoEnabled && (
+              <div className="mt-4 p-4 bg-sky-50/70 rounded-xl border border-sky-200 space-y-3">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-bold text-sky-950 flex items-center gap-1.5">
+                    <ShieldCheck className="w-4 h-4 text-sky-600" />
+                    Pago Seguro con Mercado Pago
+                  </span>
+                  {mpApiConfigured && (
+                    <span className="text-[11px] font-semibold text-sky-800 bg-white px-2 py-0.5 rounded-md border border-sky-200">
+                      {mpApiMode === 'sandbox' ? 'Modo Prueba' : 'Checkout Oficial'}
+                    </span>
+                  )}
                 </div>
 
-                <div>
-                  <label className="block text-[11px] font-medium text-stone-600 mb-1">
-                    Número de Tarjeta
-                  </label>
-                  <input
-                    type="text"
-                    maxLength={19}
-                    value={cardNumber}
-                    onChange={(e) => setCardNumber(e.target.value)}
-                    placeholder="4509 2384 1029 4821"
-                    className="w-full px-3 py-2 text-sm bg-white border border-stone-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500 font-mono tabular-nums"
-                  />
-                </div>
+                {mpApiConfigured ? (
+                  <>
+                    <p className="text-xs text-sky-900 leading-relaxed">
+                      Al confirmar, te derivamos al sitio oficial de Mercado Pago para abonar <strong>${finalTotal.toLocaleString('es-AR')}</strong> con tarjeta o saldo. Cuando se apruebe el pago, volvemos automáticamente para enviarnos tu pedido por WhatsApp.
+                    </p>
 
-                <div className="grid grid-cols-3 gap-2.5">
-                  <div className="col-span-2">
-                    <label className="block text-[11px] font-medium text-stone-600 mb-1">
-                      Nombre del Titular
-                    </label>
-                    <input
-                      type="text"
-                      value={cardHolder}
-                      onChange={(e) => setCardHolder(e.target.value.toUpperCase())}
-                      placeholder="MARCELO SILVA"
-                      className="w-full px-3 py-2 text-sm bg-white border border-stone-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500 uppercase"
-                    />
+                    {mpCheckoutUrl && (
+                      <div className="p-3.5 bg-white border border-sky-300 rounded-xl space-y-2.5">
+                        <p className="text-xs font-semibold text-stone-800">
+                          Tu orden de pago <strong>#{mpPendingOrderId}</strong> ya está lista. Abrí Mercado Pago en una pestaña nueva y luego tocá &quot;Ya pagué&quot;:
+                        </p>
+                        <div className="flex flex-col sm:flex-row gap-2">
+                          <a
+                            href={mpCheckoutUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="flex-1 inline-flex items-center justify-center gap-2 py-2.5 px-4 bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold rounded-lg transition-colors"
+                          >
+                            <span>Abrir Mercado Pago (${finalTotal.toLocaleString('es-AR')})</span>
+                            <ExternalLink className="w-3.5 h-3.5" />
+                          </a>
+                          <button
+                            type="button"
+                            disabled={isVerifyingMp}
+                            onClick={async () => {
+                              setIsVerifyingMp(true);
+                              setFormError(null);
+                              const verifyRes = await verifyAndFinalizeMercadoPagoOrder({
+                                orderId: mpPendingOrderId || undefined,
+                              });
+                              setIsVerifyingMp(false);
+                              if (!verifyRes.ok && verifyRes.error) {
+                                setFormError(verifyRes.error);
+                              }
+                            }}
+                            className="flex-1 inline-flex items-center justify-center gap-2 py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 disabled:bg-stone-400 text-white text-xs font-bold rounded-lg transition-colors cursor-pointer"
+                          >
+                            {isVerifyingMp ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                            )}
+                            <span>{isVerifyingMp ? 'Verificando...' : 'Ya pagué · Confirmar Pedido'}</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </>
+                ) : safeManualMpLink ? (
+                  <div className="space-y-2.5 text-xs text-sky-950">
+                    <p className="leading-relaxed">
+                      Podés abonar <strong>${finalTotal.toLocaleString('es-AR')}</strong> mediante el Link oficial de Mercado Pago del local y luego enviarnos el pedido y el comprobante por WhatsApp.
+                    </p>
+                    {storeSettings.mercadoPagoAlias && (
+                      <div className="p-2 bg-white border border-sky-200 rounded-lg font-mono text-[11px]">
+                        Datos / Alias MP: <strong>{storeSettings.mercadoPagoAlias}</strong>
+                      </div>
+                    )}
+                    <a
+                      href={safeManualMpLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-2 py-2 px-3.5 bg-sky-600 hover:bg-sky-700 text-white font-bold rounded-lg text-xs transition-colors"
+                    >
+                      <span>Ir al Link de Mercado Pago</span>
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
                   </div>
-                  <div>
-                    <label className="block text-[11px] font-medium text-stone-600 mb-1">
-                      Vencimiento
-                    </label>
-                    <input
-                      type="text"
-                      maxLength={5}
-                      value={cardExpiry}
-                      onChange={(e) => setCardExpiry(e.target.value)}
-                      placeholder="MM/AA"
-                      className="w-full px-3 py-2 text-sm bg-white border border-stone-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500 font-mono text-center"
-                    />
+                ) : (
+                  <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-950 space-y-1">
+                    <strong>Cobro automático con Mercado Pago en configuración</strong>
+                    <p className="text-[11px] leading-relaxed">
+                      Todavía falta cargar el token de Mercado Pago del local para cobrar online. Mientras tanto, elegí <strong>Pagar al recibir (Efectivo o POS)</strong> para enviar tu pedido.
+                    </p>
                   </div>
-                </div>
+                )}
               </div>
             )}
           </div>
@@ -718,7 +881,7 @@ export const CheckoutModal: React.FC = () => {
                 </div>
               ))}
             </div>
-            
+
             {/* Loyalty Reward Banner */}
             {hasUnclaimedReward && (
               <div className="my-2 p-2.5 rounded-lg bg-emerald-50 border border-emerald-300 flex items-center justify-between gap-2">
@@ -779,7 +942,10 @@ export const CheckoutModal: React.FC = () => {
           <div className="flex items-start gap-2.5 p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-900">
             <MessageCircle className="w-4 h-4 shrink-0 text-emerald-700 mt-0.5" />
             <div>
-              <strong>Envío directo al WhatsApp de Pizzería OZ:</strong> Al confirmar, se abrirá WhatsApp con el pedido completo, tu Cédula de Identidad y los ítems detallados para comenzar la cocción.
+              <strong>Envío directo al WhatsApp de Pizzería OZ:</strong>{' '}
+              {paymentGroup === 'mercadopago' && mpApiConfigured
+                ? 'Después de aprobarse tu pago en Mercado Pago, tendrás listo el botón directo para enviarnos tu pedido confirmado por WhatsApp.'
+                : 'Al confirmar, se abrirá WhatsApp con el pedido completo, tu Cédula y la forma de pago elegida para comenzar la cocción.'}
             </div>
           </div>
 
@@ -787,7 +953,10 @@ export const CheckoutModal: React.FC = () => {
           <div className="pt-2 flex flex-col-reverse sm:flex-row gap-3">
             <button
               type="button"
-              onClick={() => setIsCheckoutModalOpen(false)}
+              onClick={() => {
+                setMpPaymentFeedback(null);
+                setIsCheckoutModalOpen(false);
+              }}
               className="w-full sm:w-auto px-5 py-3 text-xs font-semibold text-stone-700 bg-stone-100 hover:bg-stone-200 rounded-lg transition-colors"
             >
               Volver al Carrito
@@ -795,17 +964,38 @@ export const CheckoutModal: React.FC = () => {
 
             <button
               type="submit"
-              disabled={isSubmitting || isStoreClosed}
-              className="flex-1 flex items-center justify-center gap-2 px-6 py-3.5 bg-emerald-700 hover:bg-emerald-800 disabled:bg-stone-400 disabled:cursor-not-allowed active:scale-[0.99] text-white rounded-lg font-bold text-sm transition-all shadow-sm"
+              disabled={
+                isSubmitting ||
+                isStoreClosed ||
+                (paymentGroup === 'mercadopago' && !hasAnyMercadoPagoOption)
+              }
+              className={`flex-1 flex items-center justify-center gap-2 px-6 py-3.5 disabled:bg-stone-400 disabled:cursor-not-allowed active:scale-[0.99] text-white rounded-lg font-bold text-sm transition-all shadow-sm cursor-pointer ${
+                paymentGroup === 'mercadopago' && mpApiConfigured
+                  ? 'bg-sky-600 hover:bg-sky-700'
+                  : 'bg-emerald-700 hover:bg-emerald-800'
+              }`}
             >
-              <MessageCircle className="w-4 h-4" />
-              <span>{isStoreClosed ? 'Local Cerrado Momentáneamente' : 'Confirmar y Enviar Pedido a WhatsApp OZ'}</span>
+              {isSubmitting ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : paymentGroup === 'mercadopago' ? (
+                <ShieldCheck className="w-4 h-4" />
+              ) : (
+                <MessageCircle className="w-4 h-4" />
+              )}
+              <span>
+                {isStoreClosed
+                  ? 'Local Cerrado Momentáneamente'
+                  : isSubmitting
+                  ? 'Procesando...'
+                  : paymentGroup === 'mercadopago' && mpApiConfigured
+                  ? `Pagar $${finalTotal.toLocaleString('es-AR')} con Mercado Pago`
+                  : 'Confirmar y Enviar Pedido a WhatsApp OZ'}
+              </span>
             </button>
           </div>
-
         </form>
-
       </div>
     </div>
   );
 };
+

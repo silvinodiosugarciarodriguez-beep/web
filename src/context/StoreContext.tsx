@@ -191,7 +191,26 @@ function normalizeOrder(raw: any): Order | null {
     deliveryAddress: typeof raw.deliveryAddress === 'string' ? raw.deliveryAddress : undefined,
     apartment: typeof raw.apartment === 'string' ? raw.apartment : undefined,
     deliveryCity: typeof raw.deliveryCity === 'string' ? raw.deliveryCity : undefined,
-    paymentMethod: raw.paymentMethod === 'card' ? 'card' : 'cash',
+    paymentMethod:
+      raw.paymentMethod === 'mercadopago'
+        ? 'mercadopago'
+        : raw.paymentMethod === 'pos'
+        ? 'pos'
+        : raw.paymentMethod === 'card'
+        ? 'card'
+        : 'cash',
+    paymentStatus:
+      raw.paymentStatus === 'paid' ||
+      raw.paymentStatus === 'pending' ||
+      raw.paymentStatus === 'pay_on_delivery' ||
+      raw.paymentStatus === 'failed'
+        ? raw.paymentStatus
+        : raw.paymentMethod === 'mercadopago'
+        ? 'pending'
+        : 'pay_on_delivery',
+    mpPreferenceId: typeof raw.mpPreferenceId === 'string' ? raw.mpPreferenceId : undefined,
+    mpPaymentId: typeof raw.mpPaymentId === 'string' ? raw.mpPaymentId : undefined,
+    mpStatusDetail: typeof raw.mpStatusDetail === 'string' ? raw.mpStatusDetail : undefined,
     cashAmountToPayWith: Number.isFinite(Number(raw.cashAmountToPayWith)) ? Number(raw.cashAmountToPayWith) : undefined,
     cardLast4: typeof raw.cardLast4 === 'string' ? raw.cardLast4 : undefined,
     cardHolder: typeof raw.cardHolder === 'string' ? raw.cardHolder : undefined,
@@ -369,6 +388,9 @@ function normalizeSettings(raw: any, fallback: StoreSettings): StoreSettings {
     storySeal2: typeof safeObj.storySeal2 === 'string' ? safeObj.storySeal2 : fallback.storySeal2,
     storySeal3: typeof safeObj.storySeal3 === 'string' ? safeObj.storySeal3 : fallback.storySeal3,
     customFlavors: normalizeCustomFlavors(safeObj.customFlavors, fallback.customFlavors),
+    mercadoPagoEnabled: typeof safeObj.mercadoPagoEnabled === 'boolean' ? safeObj.mercadoPagoEnabled : fallback.mercadoPagoEnabled,
+    mercadoPagoPaymentLink: typeof safeObj.mercadoPagoPaymentLink === 'string' ? safeObj.mercadoPagoPaymentLink : fallback.mercadoPagoPaymentLink,
+    mercadoPagoAlias: typeof safeObj.mercadoPagoAlias === 'string' ? safeObj.mercadoPagoAlias : fallback.mercadoPagoAlias,
   };
 }
 
@@ -420,6 +442,88 @@ function isProductModifiedFromDefault(current: Product, base: Product): boolean 
   );
 }
 
+const PRODUCT_OVERRIDES_STORAGE_KEY = 'pizzeria_oz_product_overrides_v9';
+
+interface StoredProductOverrides {
+  modified: Product[];
+  deletedIds: string[];
+}
+
+function purgeLegacyLocalStorageBlobs(): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    const keysToDelete: string[] = [];
+    for (let i = 0; i < window.localStorage.length; i++) {
+      const k = window.localStorage.key(i);
+      if (
+        k &&
+        (k.startsWith('firestore_') ||
+          k === 'pizzeria_oz_products' ||
+          k === 'pizzeria_oz_products_v4' ||
+          k === 'pizzeria_oz_products_v5' ||
+          k === 'pizzeria_oz_products_v6' ||
+          k === 'pizzeria_oz_products_v8')
+      ) {
+        keysToDelete.push(k);
+      }
+    }
+    for (const k of keysToDelete) {
+      window.localStorage.removeItem(k);
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
+function safeSetLocalStorage(key: string, value: string): boolean {
+  if (typeof window === 'undefined' || !window.localStorage) return false;
+  try {
+    window.localStorage.setItem(key, value);
+    return true;
+  } catch {
+    purgeLegacyLocalStorageBlobs();
+    try {
+      window.localStorage.setItem(key, value);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
+
+function extractProductOverrides(currentList: Product[]): StoredProductOverrides {
+  const modified: Product[] = [];
+  const presentIds = new Set<string>();
+
+  for (const prod of currentList) {
+    if (!prod || !prod.id) continue;
+    presentIds.add(prod.id);
+    const base = INITIAL_PRODUCT_MAP.get(prod.id);
+    if (!base || isProductModifiedFromDefault(prod, base)) {
+      modified.push(prod);
+    }
+  }
+
+  const deletedIds: string[] = [];
+  for (const base of INITIAL_PRODUCTS) {
+    if (!presentIds.has(base.id)) {
+      deletedIds.push(base.id);
+    }
+  }
+
+  return { modified, deletedIds };
+}
+
+function mergeProductsWithOverrides(overrides: Partial<StoredProductOverrides>): Product[] {
+  const deletedSet = new Set(Array.isArray(overrides.deletedIds) ? overrides.deletedIds : []);
+  const modifiedList = Array.isArray(overrides.modified) ? overrides.modified : [];
+  const remoteLike: Product[] = [
+    ...modifiedList,
+    ...Array.from(deletedSet).map((id) => ({ id, deleted: true } as Product)),
+  ];
+  return mergeCatalogWithFirestore(remoteLike);
+}
+
 export type StoreStatusMode = 'auto' | 'manual_open' | 'manual_closed';
 export type StoreStatusReason = 'manual_open' | 'manual_closed' | 'schedule_open' | 'schedule_closed';
 
@@ -460,6 +564,9 @@ export interface StoreSettings {
   storySeal2: string;
   storySeal3: string;
   customFlavors: PizzaFlavor[];
+  mercadoPagoEnabled: boolean;
+  mercadoPagoPaymentLink: string;
+  mercadoPagoAlias: string;
 }
 
 export function evaluateStoreOpen(
@@ -527,6 +634,21 @@ interface CreateOrderInput {
   customerNotes?: string;
 }
 
+export interface MercadoPagoStartResult {
+  ok: boolean;
+  configured?: boolean;
+  initPoint?: string;
+  orderId?: string;
+  error?: string;
+}
+
+export interface MercadoPagoVerifyResult {
+  ok: boolean;
+  status?: string;
+  order?: Order;
+  error?: string;
+}
+
 export interface LoginResult {
   ok: boolean;
   error?: string;
@@ -567,6 +689,13 @@ interface StoreContextType {
   orders: Order[];
   userOrders: Order[];
   createOrder: (input: CreateOrderInput) => Order;
+  startMercadoPagoCheckout: (input: CreateOrderInput) => Promise<MercadoPagoStartResult>;
+  verifyAndFinalizeMercadoPagoOrder: (params: { paymentId?: string; orderId?: string }) => Promise<MercadoPagoVerifyResult>;
+  mpApiConfigured: boolean;
+  mpApiMode: 'sandbox' | 'production' | 'unconfigured';
+  mpCurrency: string;
+  mpPaymentFeedback: string | null;
+  setMpPaymentFeedback: (msg: string | null) => void;
   reorderFromOrder: (order: Order) => void;
   updateOrderStatus: (orderId: string, status: OrderStatus) => void;
   
@@ -648,7 +777,7 @@ const DEFAULT_SETTINGS: StoreSettings = {
   freeShippingThreshold: 250, // "los envios son gratis a partir de 250 pesos"
   logoUrl: '/assets/aistudio/logo2_a9100ce6.png',
   heroImageUrl: '/assets/aistudio/468615878_10162129815109555_8430383621970597375_n_6aa62de3.jpg',
-  topBannerAnnouncement: '🛵 ¡Envíos gratis a domicilio a partir de $250 pesos! · Pago en efectivo o con tarjeta',
+  topBannerAnnouncement: '🛵 ¡Envíos gratis a domicilio a partir de $250 pesos! · Pagá con Mercado Pago, efectivo o POS',
   heroHeadline: 'No somos una pizzería tradicional. Somos un Laboratorio.',
   heroSubtitle: 'Aquí no seguimos reglas, seguimos el instinto. Nuestra cocina es un laboratorio de experimentación donde la pasión por los nuevos sabores manda. Nacimos en 2020 con una receta de masa obsesiva para llevar alegría a tu mesa.',
   isStoreOpen: true,
@@ -676,6 +805,9 @@ const DEFAULT_SETTINGS: StoreSettings = {
   storySeal2: '8 Porciones Clásicas',
   storySeal3: 'Receta Exclusiva 2020',
   customFlavors: BASE_32CM_FLAVORS,
+  mercadoPagoEnabled: true,
+  mercadoPagoPaymentLink: '',
+  mercadoPagoAlias: '',
 };
 
 const DEMO_USER: User = {
@@ -743,12 +875,21 @@ const INITIAL_DEMO_ORDERS: Order[] = [
 const StoreContext = createContext<StoreContextType | undefined>(undefined);
 
 export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
-  // Products State (persisted with version check to guarantee latest categories and accurate imagery)
+  // Products State (persisted via compact delta overrides so INITIAL_PRODUCTS never bloats localStorage)
   const [products, setProducts] = useState<Product[]>(() => {
     try {
-      const savedV5 = localStorage.getItem('pizzeria_oz_products_v8');
-      if (savedV5) {
-        const parsed = JSON.parse(savedV5);
+      const savedOverrides = localStorage.getItem(PRODUCT_OVERRIDES_STORAGE_KEY);
+      if (savedOverrides) {
+        const parsed = JSON.parse(savedOverrides) as Partial<StoredProductOverrides>;
+        if (parsed && typeof parsed === 'object') {
+          purgeLegacyLocalStorageBlobs();
+          return mergeProductsWithOverrides(parsed);
+        }
+      }
+
+      const savedV8 = localStorage.getItem('pizzeria_oz_products_v8');
+      if (savedV8) {
+        const parsed = JSON.parse(savedV8);
         if (Array.isArray(parsed)) {
           const cleaned = parsed
             .filter((p) => p && typeof p === 'object')
@@ -756,18 +897,20 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
           const metroCount = cleaned.filter((p) => (p.category === 'pizza_metro' || p.id.startsWith('pzm-')) && p.subCategory).length;
           const hasFurnitureImg = cleaned.some((p) => p.image && p.image.includes('hero_store_showcase'));
           if (metroCount >= 20 && !hasFurnitureImg) {
+            const overrides = extractProductOverrides(cleaned);
+            purgeLegacyLocalStorageBlobs();
+            if (overrides.modified.length > 0 || overrides.deletedIds.length > 0) {
+              safeSetLocalStorage(PRODUCT_OVERRIDES_STORAGE_KEY, JSON.stringify(overrides));
+            }
             return cleaned;
           }
         }
       }
-      // Migrate and purge legacy storage keys
-      localStorage.removeItem('pizzeria_oz_products');
-      localStorage.removeItem('pizzeria_oz_products_v4');
-      localStorage.removeItem('pizzeria_oz_products_v5');
-      localStorage.removeItem('pizzeria_oz_products_v6');
-      localStorage.setItem('pizzeria_oz_products_v8', JSON.stringify(INITIAL_PRODUCTS));
+
+      purgeLegacyLocalStorageBlobs();
       return INITIAL_PRODUCTS;
     } catch {
+      purgeLegacyLocalStorageBlobs();
       return INITIAL_PRODUCTS;
     }
   });
@@ -818,10 +961,8 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     }
     setSuperadminUsername(cleanUser);
     setSuperadminPassword(cleanPass);
-    try {
-      localStorage.setItem('pizzeria_oz_superadmin_user', cleanUser);
-      localStorage.setItem('pizzeria_oz_superadmin_pass', cleanPass);
-    } catch {}
+    safeSetLocalStorage('pizzeria_oz_superadmin_user', cleanUser);
+    safeSetLocalStorage('pizzeria_oz_superadmin_pass', cleanPass);
     showToast('✓ Credenciales de superusuario actualizadas con éxito.');
     return true;
   };
@@ -1075,9 +1216,7 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
             const authoritativeUsers = hasDemoInRemote ? remoteUsers : [DEMO_USER, ...remoteUsers];
 
             setAllRegisteredUsers(authoritativeUsers);
-            try {
-              localStorage.setItem('pizzeria_oz_registered_users', JSON.stringify(authoritativeUsers));
-            } catch {}
+            safeSetLocalStorage('pizzeria_oz_registered_users', JSON.stringify(authoritativeUsers));
 
             setUser((currentUser) => {
               if (!currentUser) return null;
@@ -1106,9 +1245,7 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
             setUser((curr) => (curr && curr.id === remoteUser.id ? normalizeUser({ ...curr, ...remoteUser }) : curr));
             setAllRegisteredUsers((prev) => {
               const next = [...prev.filter((u) => u.id !== remoteUser.id), remoteUser];
-              try {
-                localStorage.setItem('pizzeria_oz_registered_users', JSON.stringify(next));
-              } catch {}
+              safeSetLocalStorage('pizzeria_oz_registered_users', JSON.stringify(next));
               return next;
             });
           }
@@ -1184,6 +1321,34 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
   const [isOrderSuccessOpen, setIsOrderSuccessOpen] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState<string>('todos');
 
+  // Mercado Pago server configuration & return-flow feedback
+  const [mpApiConfigured, setMpApiConfigured] = useState(false);
+  const [mpApiMode, setMpApiMode] = useState<'sandbox' | 'production' | 'unconfigured'>('unconfigured');
+  const [mpCurrency, setMpCurrency] = useState('UYU');
+  const [mpPaymentFeedback, setMpPaymentFeedback] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/mercadopago/status')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data) return;
+        setMpApiConfigured(Boolean(data.configured));
+        if (data.mode === 'sandbox' || data.mode === 'production' || data.mode === 'unconfigured') {
+          setMpApiMode(data.mode);
+        }
+        if (typeof data.currency === 'string' && data.currency) {
+          setMpCurrency(data.currency);
+        }
+      })
+      .catch(() => {
+        // Offline or static fallback without API backend
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   // Loyalty Program State (Tarjeta 8 Porciones)
   const [isRewardRedeemActive, setIsRewardRedeemActive] = useState<boolean>(false);
   const [allRegisteredUsers, setAllRegisteredUsers] = useState<User[]>(() => {
@@ -1198,57 +1363,72 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
   const allRegisteredUsersRef = useRef<User[]>(allRegisteredUsers);
   allRegisteredUsersRef.current = allRegisteredUsers;
 
-  // Sync to localStorage
+  // Sync to localStorage safely (compact overrides + quota-safe writes)
   useEffect(() => {
     try {
-      localStorage.setItem('pizzeria_oz_products_v8', JSON.stringify(products));
-    } catch (e) {
-      console.error(e);
+      const overrides = extractProductOverrides(products);
+      if (overrides.modified.length === 0 && overrides.deletedIds.length === 0) {
+        localStorage.removeItem(PRODUCT_OVERRIDES_STORAGE_KEY);
+      } else {
+        const serialized = JSON.stringify(overrides);
+        if (!safeSetLocalStorage(PRODUCT_OVERRIDES_STORAGE_KEY, serialized)) {
+          const compactOverrides: StoredProductOverrides = {
+            ...overrides,
+            modified: overrides.modified.map((p) => {
+              if (p.image && p.image.startsWith('data:image/') && p.image.length > 32000) {
+                const base = INITIAL_PRODUCT_MAP.get(p.id);
+                return { ...p, image: base?.image || '/assets/images/pizza_muzzarella_oz_1792935617970.jpg' };
+              }
+              return p;
+            }),
+          };
+          safeSetLocalStorage(PRODUCT_OVERRIDES_STORAGE_KEY, JSON.stringify(compactOverrides));
+        }
+      }
+    } catch {
+      // Never propagate storage quota errors
     }
   }, [products]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem('pizzeria_oz_cart', JSON.stringify(cart));
-    } catch (e) {
-      console.error(e);
-    }
+    safeSetLocalStorage('pizzeria_oz_cart', JSON.stringify(cart));
   }, [cart]);
 
   useEffect(() => {
     try {
       if (user) {
-        localStorage.setItem('pizzeria_oz_user', JSON.stringify(user));
+        safeSetLocalStorage('pizzeria_oz_user', JSON.stringify(user));
       } else {
         localStorage.removeItem('pizzeria_oz_user');
       }
-    } catch (e) {
-      console.error(e);
-    }
+    } catch {}
   }, [user]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem('pizzeria_oz_orders', JSON.stringify(orders));
-    } catch (e) {
-      console.error(e);
-    }
+    const recentOrders = orders.slice(0, 80);
+    safeSetLocalStorage('pizzeria_oz_orders', JSON.stringify(recentOrders));
   }, [orders]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem('pizzeria_oz_settings', JSON.stringify(storeSettings));
-    } catch (e) {
-      console.error(e);
+    const serialized = JSON.stringify(storeSettings);
+    if (!safeSetLocalStorage('pizzeria_oz_settings', serialized)) {
+      const compactSettings: StoreSettings = {
+        ...storeSettings,
+        logoUrl:
+          storeSettings.logoUrl?.startsWith('data:image/') && storeSettings.logoUrl.length > 32000
+            ? DEFAULT_SETTINGS.logoUrl
+            : storeSettings.logoUrl,
+        heroImageUrl:
+          storeSettings.heroImageUrl?.startsWith('data:image/') && storeSettings.heroImageUrl.length > 32000
+            ? DEFAULT_SETTINGS.heroImageUrl
+            : storeSettings.heroImageUrl,
+      };
+      safeSetLocalStorage('pizzeria_oz_settings', JSON.stringify(compactSettings));
     }
   }, [storeSettings]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem('pizzeria_oz_contact_msgs', JSON.stringify(contactMessages));
-    } catch (e) {
-      console.error(e);
-    }
+    safeSetLocalStorage('pizzeria_oz_contact_msgs', JSON.stringify(contactMessages.slice(0, 50)));
   }, [contactMessages]);
 
   // Cart operations with flavor and observations support
@@ -1273,7 +1453,9 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     }
 
     const flavors = selectedFlavors && selectedFlavors.length > 0 ? selectedFlavors : undefined;
-    const isArmaTu = Boolean(product.id.includes('arma-tu'));
+    const isArmaTu =
+      product.supportsCustomFlavors === true ||
+      (product.supportsCustomFlavors !== false && product.id.includes('arma-tu'));
     const extraFlavorsCost = flavors ? calculateExtraFlavorsCost(flavors.length, isArmaTu) : 0;
     const cleanObs = observations?.trim() ? observations.trim() : undefined;
 
@@ -1372,9 +1554,7 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
           const hasDemoInRemote = remoteUsers.some((u) => u.id === DEMO_USER.id);
           const authoritative = hasDemoInRemote ? remoteUsers : [DEMO_USER, ...remoteUsers];
           setAllRegisteredUsers(authoritative);
-          try {
-            localStorage.setItem('pizzeria_oz_registered_users', JSON.stringify(authoritative));
-          } catch {}
+          safeSetLocalStorage('pizzeria_oz_registered_users', JSON.stringify(authoritative));
           return authoritative;
         }
       } catch (err) {
@@ -1493,9 +1673,7 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
 
       setAllRegisteredUsers((prev) => {
         const next = [...prev.filter((u) => u.id !== upgraded.id), upgraded];
-        try {
-          localStorage.setItem('pizzeria_oz_registered_users', JSON.stringify(next));
-        } catch {}
+        safeSetLocalStorage('pizzeria_oz_registered_users', JSON.stringify(next));
         return next;
       });
       setDoc(doc(db, 'users', upgraded.id), sanitizeForFirestore(upgraded)).catch((err) => {
@@ -1549,9 +1727,7 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     setUser(updated);
     setAllRegisteredUsers((prev) => {
       const next = [...prev.filter((u) => u.id !== updated.id), updated];
-      try {
-        localStorage.setItem('pizzeria_oz_registered_users', JSON.stringify(next));
-      } catch {}
+      safeSetLocalStorage('pizzeria_oz_registered_users', JSON.stringify(next));
       return next;
     });
     setDoc(doc(db, 'users', updated.id), sanitizeForFirestore(updated)).catch((err) => {
@@ -1609,9 +1785,7 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
 
     setAllRegisteredUsers((prev) => {
       const updatedList = [...prev.filter((u) => u.id !== newUser.id), newUser];
-      try {
-        localStorage.setItem('pizzeria_oz_registered_users', JSON.stringify(updatedList));
-      } catch {}
+      safeSetLocalStorage('pizzeria_oz_registered_users', JSON.stringify(updatedList));
       return updatedList;
     });
 
@@ -1641,9 +1815,7 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     setUser(updated);
     setAllRegisteredUsers((prev) => {
       const next = prev.map((u) => (u.id === updated.id ? updated : u));
-      try {
-        localStorage.setItem('pizzeria_oz_registered_users', JSON.stringify(next));
-      } catch {}
+      safeSetLocalStorage('pizzeria_oz_registered_users', JSON.stringify(next));
       return next;
     });
     setDoc(doc(db, 'users', updated.id), sanitizeForFirestore(updated), { merge: true }).catch((err) => {
@@ -1681,9 +1853,7 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     setUser(updated);
     setAllRegisteredUsers((prev) => {
       const next = [...prev.filter((u) => u.id !== updated.id), updated];
-      try {
-        localStorage.setItem('pizzeria_oz_registered_users', JSON.stringify(next));
-      } catch {}
+      safeSetLocalStorage('pizzeria_oz_registered_users', JSON.stringify(next));
       return next;
     });
     setDoc(doc(db, 'users', updated.id), sanitizeForFirestore(updated)).catch((err) => {
@@ -1716,9 +1886,7 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
 
     setAllRegisteredUsers((prev) => {
       const next = prev.map((u) => (u.id === updated.id ? updated : u));
-      try {
-        localStorage.setItem('pizzeria_oz_registered_users', JSON.stringify(next));
-      } catch {}
+      safeSetLocalStorage('pizzeria_oz_registered_users', JSON.stringify(next));
       return next;
     });
     if (user && user.id === updated.id) {
@@ -1745,9 +1913,7 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
 
     setAllRegisteredUsers((prev) => {
       const next = prev.filter((u) => u.id !== userId);
-      try {
-        localStorage.setItem('pizzeria_oz_registered_users', JSON.stringify(next));
-      } catch {}
+      safeSetLocalStorage('pizzeria_oz_registered_users', JSON.stringify(next));
       return next;
     });
     if (user && user.id === userId) {
@@ -1799,9 +1965,7 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
           const userUpdated = { ...u, loyalty: updatedLoyalty };
           if (user && user.id === u.id) {
             setUser(userUpdated);
-            try {
-              localStorage.setItem('pizzeria_oz_user', JSON.stringify(userUpdated));
-            } catch {}
+            safeSetLocalStorage('pizzeria_oz_user', JSON.stringify(userUpdated));
           }
           setDoc(doc(db, 'users', userUpdated.id), sanitizeForFirestore(userUpdated), { merge: true }).catch((err) => {
             handleFirestoreError(err, OperationType.UPDATE, `users/${userUpdated.id}`, true);
@@ -1810,9 +1974,7 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
         }
         return u;
       });
-      try {
-        localStorage.setItem('pizzeria_oz_registered_users', JSON.stringify(updated));
-      } catch {}
+      safeSetLocalStorage('pizzeria_oz_registered_users', JSON.stringify(updated));
       return updated;
     });
     showToast('✓ Porciones acreditadas con éxito.');
@@ -1836,9 +1998,7 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
           const userUpdated = { ...u, loyalty: updatedLoyalty };
           if (user && user.id === u.id) {
             setUser(userUpdated);
-            try {
-              localStorage.setItem('pizzeria_oz_user', JSON.stringify(userUpdated));
-            } catch {}
+            safeSetLocalStorage('pizzeria_oz_user', JSON.stringify(userUpdated));
           }
           setDoc(doc(db, 'users', userUpdated.id), sanitizeForFirestore(userUpdated), { merge: true }).catch((err) => {
             handleFirestoreError(err, OperationType.UPDATE, `users/${userUpdated.id}`, true);
@@ -1847,9 +2007,7 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
         }
         return u;
       });
-      try {
-        localStorage.setItem('pizzeria_oz_registered_users', JSON.stringify(updated));
-      } catch {}
+      safeSetLocalStorage('pizzeria_oz_registered_users', JSON.stringify(updated));
       return updated;
     });
     showToast('✓ Datos de fidelización del cliente actualizados.');
@@ -1858,14 +2016,24 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
   const formatWhatsAppMessage = (order: Order): string => {
     const isDelivery = order.deliveryMethod === 'delivery';
     const deliveryTitle = isDelivery ? '🛵 Envío a Domicilio (Delivery)' : '🏬 Retiro / Levanta en Local';
-    const paymentTitle = order.paymentMethod === 'cash' ? '💵 Efectivo' : '💳 Tarjeta Débito / Crédito';
-    
-    let paymentDetail = paymentTitle;
-    if (order.paymentMethod === 'cash' && order.cashAmountToPayWith) {
+
+    let paymentDetail = '💵 Efectivo al recibir';
+    if (order.paymentMethod === 'mercadopago') {
+      if (order.paymentStatus === 'paid') {
+        paymentDetail = `💳 Mercado Pago (✅ PAGADO ONLINE${order.mpPaymentId ? ` · Comp. #${order.mpPaymentId}` : ''})`;
+      } else if (order.paymentStatus === 'pending') {
+        paymentDetail = `💳 Mercado Pago (⏳ Pago pendiente de verificación${order.mpPaymentId ? ` · ID #${order.mpPaymentId}` : ''})`;
+      } else {
+        paymentDetail = '💳 Mercado Pago (Online)';
+      }
+    } else if (order.paymentMethod === 'pos' || order.paymentMethod === 'card') {
+      paymentDetail = '💳 Tarjeta con POS al recibir (Débito / Crédito)';
+      if (order.cardLast4) {
+        paymentDetail += ` (Terminada en ${order.cardLast4})`;
+      }
+    } else if (order.paymentMethod === 'cash' && order.cashAmountToPayWith) {
       const change = order.cashAmountToPayWith - order.total;
       paymentDetail += ` (Abona con $${order.cashAmountToPayWith.toLocaleString('es-AR')}${change > 0 ? `, vuelto: $${change.toLocaleString('es-AR')}` : ''})`;
-    } else if (order.paymentMethod === 'card' && order.cardLast4) {
-      paymentDetail += ` (Terminada en ${order.cardLast4})`;
     }
 
     const itemsText = (Array.isArray(order.items) ? order.items : [])
@@ -1935,7 +2103,7 @@ Quedo a la espera de su confirmación para comenzar la preparación. ¡Muchas gr
     return `https://api.whatsapp.com/send?phone=${cleanNumber}&text=${encodeURIComponent(message)}`;
   };
 
-  const createOrder = (input: CreateOrderInput): Order => {
+  const buildOrderObject = (input: CreateOrderInput): { order: Order; rewardDiscount: number } => {
     const isDelivery = input.deliveryMethod === 'delivery';
     const shipping = isDelivery
       ? cartSubtotal >= storeSettings.freeShippingThreshold
@@ -1980,6 +2148,7 @@ Quedo a la espera de su confirmación para comenzar la preparación. ¡Muchas gr
       apartment: input.apartment,
       deliveryCity: input.deliveryCity,
       paymentMethod: input.paymentMethod,
+      paymentStatus: input.paymentMethod === 'mercadopago' ? 'pending' : 'pay_on_delivery',
       cashAmountToPayWith: input.cashAmountToPayWith,
       cardLast4: input.cardLast4,
       cardHolder: input.cardHolder,
@@ -1994,29 +2163,34 @@ Quedo a la espera de su confirmación para comenzar la preparación. ¡Muchas gr
     };
 
     newOrder.whatsappMessage = formatWhatsAppMessage(newOrder);
+    return { order: newOrder, rewardDiscount };
+  };
 
-    // Save order
+  const applyLoyaltyAfterOrder = (redeemReward: boolean) => {
+    if (!user) return;
+    if (redeemReward) {
+      const rawStamps = user.loyalty?.stampsCount ?? 0;
+      const hadLegacyEight = (user.loyalty?.unclaimedRewards ?? 0) === 0 && rawStamps >= 8;
+      const currentUnclaimed = user.loyalty?.unclaimedRewards ?? (rawStamps >= 8 ? 1 : 0);
+      const newUnclaimed = Math.max(0, currentUnclaimed - 1);
+      const resetStamps = hadLegacyEight ? 0 : rawStamps;
+      adjustUserLoyalty(user.id, resetStamps, newUnclaimed);
+      setIsRewardRedeemActive(false);
+    }
+    addStampToUser(user.id, 1);
+  };
+
+  const createOrder = (input: CreateOrderInput): Order => {
+    const { order: newOrder } = buildOrderObject(input);
+
     setOrders((prev) => [newOrder, ...prev]);
-    // Clear cart
     clearCart();
-    // Set for success dialog
     setLastPlacedOrder(newOrder);
     setIsCheckoutModalOpen(false);
     setIsOrderSuccessOpen(true);
+    setMpPaymentFeedback(null);
 
-    // Auto-credit +1 loyalty portion stamp to user and consume reward if applied
-    if (user) {
-      if (isRewardRedeemActive) {
-        const rawStamps = user.loyalty?.stampsCount ?? 0;
-        const hadLegacyEight = (user.loyalty?.unclaimedRewards ?? 0) === 0 && rawStamps >= 8;
-        const currentUnclaimed = user.loyalty?.unclaimedRewards ?? (rawStamps >= 8 ? 1 : 0);
-        const newUnclaimed = Math.max(0, currentUnclaimed - 1);
-        const resetStamps = hadLegacyEight ? 0 : rawStamps;
-        adjustUserLoyalty(user.id, resetStamps, newUnclaimed);
-        setIsRewardRedeemActive(false);
-      }
-      addStampToUser(user.id, 1);
-    }
+    applyLoyaltyAfterOrder(isRewardRedeemActive);
 
     setDoc(doc(db, 'orders', newOrder.id), sanitizeForFirestore(newOrder)).catch((err) => {
       handleFirestoreError(err, OperationType.CREATE, `orders/${newOrder.id}`, true);
@@ -2024,6 +2198,219 @@ Quedo a la espera de su confirmación para comenzar la preparación. ¡Muchas gr
 
     return newOrder;
   };
+
+  const startMercadoPagoCheckout = async (input: CreateOrderInput): Promise<MercadoPagoStartResult> => {
+    const { order: draftOrder, rewardDiscount } = buildOrderObject({
+      ...input,
+      paymentMethod: 'mercadopago',
+    });
+
+    try {
+      const resp = await fetch('/api/mercadopago/create-preference', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          orderId: draftOrder.id,
+          items: draftOrder.items.map((it) => ({
+            title: it.productName,
+            quantity: it.quantity,
+            unitPrice: it.unitPrice,
+          })),
+          shippingFee: draftOrder.shippingFee,
+          rewardDiscount,
+          payer: {
+            name: draftOrder.customerName,
+            email: draftOrder.customerEmail,
+            phone: draftOrder.customerPhone,
+            cedula: draftOrder.customerCedula,
+          },
+        }),
+      });
+
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok || !data?.ok || !data?.initPoint) {
+        return {
+          ok: false,
+          configured: Boolean(data?.configured),
+          error: data?.error || 'No se pudo iniciar el cobro con Mercado Pago.',
+        };
+      }
+
+      const pendingOrder: Order = {
+        ...draftOrder,
+        mpPreferenceId: String(data.preferenceId || ''),
+        paymentStatus: 'pending',
+      };
+      pendingOrder.whatsappMessage = formatWhatsAppMessage(pendingOrder);
+
+      safeSetLocalStorage(
+        'pizzeria_oz_pending_mp_order',
+        JSON.stringify({
+          order: pendingOrder,
+          redeemReward: isRewardRedeemActive,
+        })
+      );
+
+      setDoc(doc(db, 'orders', pendingOrder.id), sanitizeForFirestore(pendingOrder)).catch((err) => {
+        handleFirestoreError(err, OperationType.CREATE, `orders/${pendingOrder.id}`, false);
+      });
+
+      return {
+        ok: true,
+        configured: true,
+        initPoint: String(data.initPoint),
+        orderId: pendingOrder.id,
+      };
+    } catch {
+      return {
+        ok: false,
+        configured: mpApiConfigured,
+        error: 'Error de conexión al generar el pago en Mercado Pago.',
+      };
+    }
+  };
+
+  const verifyAndFinalizeMercadoPagoOrder = async (params: {
+    paymentId?: string;
+    orderId?: string;
+  }): Promise<MercadoPagoVerifyResult> => {
+    try {
+      const searchParams = new URLSearchParams();
+      if (params.paymentId) searchParams.set('payment_id', params.paymentId);
+      if (params.orderId) searchParams.set('order_id', params.orderId);
+
+      const resp = await fetch(`/api/mercadopago/verify-payment?${searchParams.toString()}`);
+      const data = await resp.json().catch(() => ({}));
+
+      if (!resp.ok || !data?.ok || !data?.verified) {
+        return {
+          ok: false,
+          status: data?.status || 'not_found',
+          error: data?.error || 'Todavía no recibimos la confirmación de Mercado Pago. Si acabás de pagar, probá nuevamente en unos segundos.',
+        };
+      }
+
+      const resolvedOrderId = String(data.orderId || params.orderId || '');
+      const paymentStatusRaw = String(data.status || 'pending');
+      const mappedPaymentStatus =
+        paymentStatusRaw === 'approved'
+          ? 'paid'
+          : paymentStatusRaw === 'rejected' || paymentStatusRaw === 'cancelled'
+          ? 'failed'
+          : 'pending';
+
+      let baseOrder: Order | undefined;
+      let redeemReward = false;
+      try {
+        const savedDraft = localStorage.getItem('pizzeria_oz_pending_mp_order');
+        if (savedDraft) {
+          const parsedDraft = JSON.parse(savedDraft);
+          if (parsedDraft?.order && (!resolvedOrderId || parsedDraft.order.id === resolvedOrderId)) {
+            baseOrder = normalizeOrder(parsedDraft.order) || undefined;
+            redeemReward = Boolean(parsedDraft.redeemReward);
+          }
+        }
+      } catch {}
+
+      if (!baseOrder && resolvedOrderId) {
+        baseOrder = orders.find((o) => o.id === resolvedOrderId);
+      }
+
+      if (mappedPaymentStatus === 'failed') {
+        setMpPaymentFeedback('El pago con Mercado Pago fue rechazado o cancelado. Tu carrito sigue guardado para reintentar o elegir Efectivo / POS.');
+        setIsCheckoutModalOpen(true);
+        return { ok: false, status: paymentStatusRaw, error: 'Pago rechazado o cancelado en Mercado Pago.' };
+      }
+
+      if (!baseOrder) {
+        return {
+          ok: false,
+          status: paymentStatusRaw,
+          error: 'Pago confirmado, pero no se encontró el detalle local del pedido.',
+        };
+      }
+
+      const finalizedOrder: Order = {
+        ...baseOrder,
+        paymentMethod: 'mercadopago',
+        paymentStatus: mappedPaymentStatus,
+        mpPaymentId: data.paymentId ? String(data.paymentId) : baseOrder.mpPaymentId,
+        mpStatusDetail: data.statusDetail ? String(data.statusDetail) : baseOrder.mpStatusDetail,
+      };
+      finalizedOrder.whatsappMessage = formatWhatsAppMessage(finalizedOrder);
+
+      const wasAlreadyTracked = orders.some((o) => o.id === finalizedOrder.id && o.paymentStatus === 'paid');
+      setOrders((prev) => {
+        const filtered = prev.filter((o) => o.id !== finalizedOrder.id);
+        return [finalizedOrder, ...filtered];
+      });
+
+      setDoc(doc(db, 'orders', finalizedOrder.id), sanitizeForFirestore(finalizedOrder), { merge: true }).catch((err) => {
+        handleFirestoreError(err, OperationType.UPDATE, `orders/${finalizedOrder.id}`, false);
+      });
+
+      try {
+        localStorage.removeItem('pizzeria_oz_pending_mp_order');
+      } catch {}
+
+      clearCart();
+      if (!wasAlreadyTracked) {
+        applyLoyaltyAfterOrder(redeemReward);
+      }
+
+      setMpPaymentFeedback(null);
+      setLastPlacedOrder(finalizedOrder);
+      setIsCheckoutModalOpen(false);
+      setShowWelcomeScreen(false);
+      setIsOrderSuccessOpen(true);
+      showToast(
+        mappedPaymentStatus === 'paid'
+          ? `✅ ¡Pago aprobado en Mercado Pago! Pedido #${finalizedOrder.id} listo para enviar a WhatsApp.`
+          : `⏳ Pedido #${finalizedOrder.id} registrado con pago pendiente en Mercado Pago.`
+      );
+
+      return { ok: true, status: paymentStatusRaw, order: finalizedOrder };
+    } catch {
+      return {
+        ok: false,
+        error: 'Error al verificar el estado del pago con Mercado Pago.',
+      };
+    }
+  };
+
+  // Detect return from Mercado Pago Checkout Pro (?mp_status=...&order_id=...&payment_id=...)
+  const hasHandledMpReturnRef = useRef(false);
+  useEffect(() => {
+    if (hasHandledMpReturnRef.current) return;
+    try {
+      const urlParams = new URLSearchParams(window.location.search);
+      const mpStatus = urlParams.get('mp_status') || urlParams.get('collection_status') || urlParams.get('status');
+      const paymentId = urlParams.get('payment_id') || urlParams.get('collection_id') || '';
+      const orderId = urlParams.get('order_id') || urlParams.get('external_reference') || '';
+
+      if (!mpStatus && !paymentId) return;
+      hasHandledMpReturnRef.current = true;
+
+      // Clean URL query params without reloading
+      const cleanUrl = `${window.location.pathname}${window.location.hash}`;
+      window.history.replaceState({}, document.title, cleanUrl);
+
+      setShowWelcomeScreen(false);
+
+      if (mpStatus === 'failure' || mpStatus === 'rejected' || mpStatus === 'null') {
+        setMpPaymentFeedback('El pago con Mercado Pago no se completó o fue cancelado. Tu carrito sigue guardado para reintentar o elegir Pagar al recibir (Efectivo / POS).');
+        setIsCheckoutModalOpen(true);
+        return;
+      }
+
+      verifyAndFinalizeMercadoPagoOrder({
+        paymentId: paymentId && paymentId !== 'null' ? paymentId : undefined,
+        orderId: orderId || undefined,
+      });
+    } catch {
+      // ignore URL parsing error
+    }
+  }, []);
 
   const reorderFromOrder = (order: Order) => {
     if (!user) {
@@ -2045,7 +2432,9 @@ Quedo a la espera de su confirmación para comenzar la preparación. ¡Muchas gr
       }
 
       const flavors = item.selectedFlavors && item.selectedFlavors.length > 0 ? item.selectedFlavors : undefined;
-      const isArmaTu = Boolean(catalogProduct.id.includes('arma-tu'));
+      const isArmaTu =
+        catalogProduct.supportsCustomFlavors === true ||
+        (catalogProduct.supportsCustomFlavors !== false && catalogProduct.id.includes('arma-tu'));
       const extraFlavorsCost = flavors ? calculateExtraFlavorsCost(flavors.length, isArmaTu) : 0;
       const unitPrice =
         item.selectedBurgerTier && catalogProduct.burgerTiers
@@ -2261,9 +2650,8 @@ Quedo a la espera de su confirmación para comenzar la preparación. ¡Muchas gr
   const resetProductsToDefault = () => {
     setProducts(INITIAL_PRODUCTS);
     try {
-      localStorage.removeItem('pizzeria_oz_products');
-      localStorage.removeItem('pizzeria_oz_products_v4');
-      localStorage.setItem('pizzeria_oz_products_v8', JSON.stringify(INITIAL_PRODUCTS));
+      localStorage.removeItem(PRODUCT_OVERRIDES_STORAGE_KEY);
+      purgeLegacyLocalStorageBlobs();
     } catch {}
     getDocs(collection(db, 'products'))
       .then((snap) => Promise.all(snap.docs.map((d) => deleteDoc(d.ref))))
@@ -2402,6 +2790,13 @@ Quedo a la espera de su confirmación para comenzar la preparación. ¡Muchas gr
         orders,
         userOrders,
         createOrder,
+        startMercadoPagoCheckout,
+        verifyAndFinalizeMercadoPagoOrder,
+        mpApiConfigured,
+        mpApiMode,
+        mpCurrency,
+        mpPaymentFeedback,
+        setMpPaymentFeedback,
         reorderFromOrder,
         updateOrderStatus,
         storeSettings,
