@@ -1328,6 +1328,7 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
   const [mpPaymentFeedback, setMpPaymentFeedback] = useState<string | null>(null);
 
   useEffect(() => {
+    if (mpApiConfigured && !isCheckoutModalOpen) return;
     let active = true;
     fetch('/api/mercadopago/status')
       .then((res) => (res.ok ? res.json() : null))
@@ -1347,7 +1348,7 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     return () => {
       active = false;
     };
-  }, []);
+  }, [isCheckoutModalOpen, mpApiConfigured]);
 
   // Loyalty Program State (Tarjeta 8 Porciones)
   const [isRewardRedeemActive, setIsRewardRedeemActive] = useState<boolean>(false);
@@ -1528,7 +1529,14 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     setCart([]);
   };
 
-  const totalCartItems = cart.reduce((sum, item) => sum + (Number(item?.quantity) || 0), 0);
+  const hasClaimableRewardInCart = Boolean(
+    isRewardRedeemActive &&
+      user &&
+      ((user.loyalty?.unclaimedRewards ?? 0) > 0 || (user.loyalty?.stampsCount ?? 0) >= 8)
+  );
+  const totalCartItems =
+    cart.reduce((sum, item) => sum + (Number(item?.quantity) || 0), 0) +
+    (hasClaimableRewardInCart ? 1 : 0);
 
   // Each item total = (unit price + extra flavor price) * quantity
   const cartSubtotal = cart.reduce((sum, item) => {
@@ -2053,9 +2061,12 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
         if (it.observations && it.observations.trim()) {
           obsInfo = `\n   ↳ 📝 Obs: ${it.observations.trim()}`;
         }
-        const sub = Number(it.subtotal || 0).toLocaleString('es-AR');
-        const unit = Number(it.unitPrice || 0).toLocaleString('es-AR');
-        return `🍕 ${it.quantity}x ${it.productName} — $${sub} ($${unit} c/u)${flavorInfo}${obsInfo}`;
+        const sub = Number(it.subtotal || 0);
+        const unit = Number(it.unitPrice || 0);
+        if (unit === 0 && sub === 0) {
+          return `🎁 ${it.quantity}x ${it.productName} — GRATIS ($0)${obsInfo}`;
+        }
+        return `🍕 ${it.quantity}x ${it.productName} — $${sub.toLocaleString('es-AR')} ($${unit.toLocaleString('es-AR')} c/u)${flavorInfo}${obsInfo}`;
       })
       .join('\n');
 
@@ -2067,11 +2078,12 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
 
     const cleanCardCedula = String(order.customerCedula || '').replace(/[^0-9]/g, '').slice(-8).padStart(8, '0');
     const loyaltyCardNum = `OZ-${cleanCardCedula.slice(0, 4)}-${cleanCardCedula.slice(4)}`;
+    const hasGiftItem = (Array.isArray(order.items) ? order.items : []).some((it) => it.productId === 'pzt-muzzarella-premio');
     const loyaltySection = `\n⭐ *Club Fidelidad OZ (Tarjeta 8 Porciones):*\n• Tarjeta: ${loyaltyCardNum}\n• Porciones acumuladas: ${user?.loyalty?.stampsCount ?? 3}/8 porciones${
-      isRewardRedeemActive ? '\n🎁 *¡PREMIO APLICADO! Canje de Pizzeta Muzzarella o Fainá Gratis*' : ''
+      hasGiftItem || isRewardRedeemActive
+        ? '\n🎁 *¡PREMIO CANJEADO! +1 Pizzeta Muzzarella 32 cm GRATIS ($0)*'
+        : ''
     }`;
-
-    const discountApplied = Math.max(0, (Number(order.subtotal) || 0) + (Number(order.shippingFee) || 0) - (Number(order.total) || 0));
 
     return `🍕 *¡Hola ${storeSettings.storeName}! Quiero confirmar mi pedido.*
 
@@ -2089,9 +2101,9 @@ ${addressText}
 ${itemsText}
 
 ──────────────────
-*Subtotal:* ${Number(order.subtotal || 0).toLocaleString('es-AR')}
-*Envío:* ${order.shippingFee === 0 ? '¡GRATIS! (Superó los $250)' : `${Number(order.shippingFee || 0).toLocaleString('es-AR')}`}
-${discountApplied > 0 ? `*Descuento Premio Tarjeta:* -$${discountApplied.toLocaleString('es-AR')}\n` : ''}*TOTAL A PAGAR: $${Number(order.total || 0).toLocaleString('es-AR')}*
+*Subtotal:* $${Number(order.subtotal || 0).toLocaleString('es-AR')}
+*Envío:* ${order.shippingFee === 0 ? '¡GRATIS!' : `$${Number(order.shippingFee || 0).toLocaleString('es-AR')}`}
+*TOTAL A PAGAR: $${Number(order.total || 0).toLocaleString('es-AR')}*
 ──────────────────${notesText}
 
 Quedo a la espera de su confirmación para comenzar la preparación. ¡Muchas gracias!`;
@@ -2111,8 +2123,13 @@ Quedo a la espera de su confirmación para comenzar la preparación. ¡Muchas gr
         : storeSettings.shippingFee
       : 0;
 
-    const rewardDiscount = isRewardRedeemActive ? 270 : 0;
-    const total = Math.max(0, cartSubtotal + shipping - rewardDiscount);
+    const hasClaimableReward = Boolean(
+      isRewardRedeemActive &&
+        user &&
+        ((user.loyalty?.unclaimedRewards ?? 0) > 0 || (user.loyalty?.stampsCount ?? 0) >= 8)
+    );
+    const rewardDiscount = 0;
+    const total = Math.max(0, cartSubtotal + shipping);
     const randomSuffix = Math.floor(1000 + Math.random() * 9000);
     const orderId = `OZ-${new Date().getFullYear()}-${randomSuffix}`;
 
@@ -2135,6 +2152,21 @@ Quedo a la espera de su confirmación para comenzar la preparación. ¡Muchas gr
         selectedBurgerTier: item.selectedBurgerTier,
       };
     });
+
+    if (hasClaimableReward) {
+      orderItems.push({
+        productId: 'pzt-muzzarella-premio',
+        productName: 'Pizzeta Muzzarella 32 cm (Premio 8 Porciones)',
+        quantity: 1,
+        unitPrice: 0,
+        subtotal: 0,
+        image: '/assets/images/pizza_muzzarella_oz_1792935617970.jpg',
+        selectedFlavors: undefined,
+        extraFlavorsCost: 0,
+        observations: 'Canje gratis Club OZ (8 porciones)',
+        selectedBurgerTier: undefined,
+      });
+    }
 
     const newOrder: Order = {
       id: orderId,
@@ -2211,13 +2243,15 @@ Quedo a la espera de su confirmación para comenzar la preparación. ¡Muchas gr
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           orderId: draftOrder.id,
-          items: draftOrder.items.map((it) => ({
-            title: it.productName,
-            quantity: it.quantity,
-            unitPrice: it.unitPrice,
-          })),
+          items: draftOrder.items
+            .filter((it) => it.unitPrice > 0)
+            .map((it) => ({
+              title: it.productName,
+              quantity: it.quantity,
+              unitPrice: it.unitPrice,
+            })),
           shippingFee: draftOrder.shippingFee,
-          rewardDiscount,
+          rewardDiscount: 0,
           payer: {
             name: draftOrder.customerName,
             email: draftOrder.customerEmail,
